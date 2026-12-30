@@ -1,1 +1,0 @@
-{"root":["./src/features/player/audio.ts","./src/features/player/wakelock.ts","./src/shared/api.ts","./src/shared/theme.ts","./src/app.tsx","./src/main.tsx","./src/features/auth/loginscreen.tsx","./src/features/auth/settingssheet.tsx","./src/features/player/workoutplayer.tsx","./src/features/workouts/wohnzimmerhub.tsx","./src/shared/brandmark.tsx"],"version":"5.9.3"}

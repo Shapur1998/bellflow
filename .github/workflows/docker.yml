@@ -20,12 +20,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install dependencies & test
         run: |
-          npm ci
+          rm -f package-lock.json
+          npm install
           npm run build
+          npm run typecheck
           npm test
 
       - name: Log in to GitHub Container Registry

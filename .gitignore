@@ -29,3 +29,4 @@ backups/
 Thumbs.db
 coverage/
 .vite/
+*.tsbuildinfo
