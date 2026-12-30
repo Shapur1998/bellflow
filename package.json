@@ -1,0 +1,25 @@
+{
+  "name": "bellflow-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/core",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace @bellflow/api run dev",
+    "dev:web": "npm --workspace @bellflow/web run dev",
+    "build": "npm --workspace @bellflow/core run build && npm --workspace @bellflow/web run build && npm --workspace @bellflow/api run build",
+    "test": "npm --workspace @bellflow/core run test && npm --workspace @bellflow/api run test",
+    "typecheck": "npm --workspace @bellflow/core run typecheck && npm --workspace @bellflow/api run typecheck && npm --workspace @bellflow/web run typecheck",
+    "seed": "npm --workspace @bellflow/api run seed"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "overrides": {
+    "cookie": "^1.0.2"
+  }
+}

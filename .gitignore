@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+apps/web/dist/
+apps/api/dist/
+packages/core/dist/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Local SQLite databases
+data/
+*.db
+*.db-shm
+*.db-wal
+backups/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+coverage/
+.vite/

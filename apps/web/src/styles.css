@@ -1,0 +1,360 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --font-display: 'Barlow Condensed', system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --canvas-bg: linear-gradient(145deg, #F5F2EB 0%, #EAE4D8 100%);
+  --canvas-solid: #F5F2EB;
+  --hero-surface: linear-gradient(155deg, #FFFFFF 0%, #FFF7F0 65%, #FDF0E6 100%);
+  --hero-shadow: 0 24px 60px -24px rgba(120, 72, 32, 0.16), 0 4px 18px -6px rgba(26, 25, 23, 0.06), inset 0 1px 0 #FFFFFF;
+  --card-surface: linear-gradient(160deg, rgba(255, 255, 255, 0.92) 0%, rgba(252, 250, 246, 0.82) 100%);
+  --card-shadow: 0 12px 32px -18px rgba(60, 44, 24, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --surface-subtle: rgba(26, 25, 23, 0.045);
+  --surface-subtle-hover: rgba(26, 25, 23, 0.08);
+  --ring-track: rgba(26, 25, 23, 0.085);
+
+  --text-primary: #1A1917;
+  --text-secondary: #6A655D;
+  --text-muted: #8C857B;
+  --hairline: rgba(26, 25, 23, 0.09);
+  --hairline-strong: rgba(26, 25, 23, 0.16);
+
+  /* Phase tokens — Light 1a Warm Airy */
+  --phase-work-from: #EA580C;
+  --phase-work-to: #F59E0B;
+  --phase-work-glow: rgba(249, 115, 22, 0.18);
+  --phase-work-soft: rgba(234, 88, 12, 0.11);
+
+  --phase-rest-from: #2563EB;
+  --phase-rest-to: #60A5FA;
+  --phase-rest-glow: rgba(59, 130, 246, 0.17);
+  --phase-rest-soft: rgba(37, 99, 235, 0.10);
+
+  --phase-switch-from: #D97706;
+  --phase-switch-to: #FBBF24;
+  --phase-switch-glow: rgba(245, 158, 11, 0.20);
+  --phase-switch-soft: rgba(217, 119, 6, 0.12);
+
+  --phase-stretch-from: #0D9488;
+  --phase-stretch-to: #2DD4BF;
+  --phase-stretch-glow: rgba(13, 148, 136, 0.17);
+  --phase-stretch-soft: rgba(13, 148, 136, 0.11);
+
+  --phase-prep-from: #9A3412;
+  --phase-prep-to: #EA580C;
+  --phase-prep-glow: rgba(234, 88, 12, 0.14);
+  --phase-prep-soft: rgba(154, 52, 18, 0.10);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas-bg: linear-gradient(145deg, #13161E 0%, #1C1B22 55%, #16181F 100%);
+  --canvas-solid: #13161E;
+  --hero-surface: linear-gradient(155deg, rgba(37, 42, 58, 0.90) 0%, rgba(21, 24, 34, 0.96) 100%);
+  --hero-shadow: 0 28px 70px -22px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 244, 230, 0.12);
+  --card-surface: linear-gradient(160deg, rgba(33, 36, 48, 0.82) 0%, rgba(22, 24, 33, 0.92) 100%);
+  --card-shadow: 0 16px 38px -18px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 244, 230, 0.08);
+  --surface-subtle: rgba(255, 244, 230, 0.055);
+  --surface-subtle-hover: rgba(255, 244, 230, 0.10);
+  --ring-track: rgba(255, 244, 230, 0.10);
+
+  --text-primary: #F5F2EC;
+  --text-secondary: #A39E96;
+  --text-muted: #7C776F;
+  --hairline: rgba(255, 244, 230, 0.09);
+  --hairline-strong: rgba(255, 244, 230, 0.17);
+
+  /* Phase tokens — Dark 3 Atelier Dusk */
+  --phase-work-from: #F97316;
+  --phase-work-to: #FBBF24;
+  --phase-work-glow: rgba(249, 115, 22, 0.25);
+  --phase-work-soft: rgba(249, 115, 22, 0.15);
+
+  --phase-rest-from: #60A5FA;
+  --phase-rest-to: #93C5FD;
+  --phase-rest-glow: rgba(96, 165, 250, 0.21);
+  --phase-rest-soft: rgba(96, 165, 250, 0.14);
+
+  --phase-switch-from: #FB7185;
+  --phase-switch-to: #FDBA74;
+  --phase-switch-glow: rgba(251, 113, 133, 0.23);
+  --phase-switch-soft: rgba(251, 113, 133, 0.15);
+
+  --phase-stretch-from: #34D399;
+  --phase-stretch-to: #22D3EE;
+  --phase-stretch-glow: rgba(52, 211, 153, 0.22);
+  --phase-stretch-soft: rgba(52, 211, 153, 0.14);
+
+  --phase-prep-from: #F97316;
+  --phase-prep-to: #FDBA74;
+  --phase-prep-glow: rgba(249, 115, 22, 0.20);
+  --phase-prep-soft: rgba(249, 115, 22, 0.13);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+  background: var(--canvas-bg);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.micro-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.bf-hero {
+  background: var(--hero-surface);
+  box-shadow: var(--hero-shadow);
+  border: 1px solid var(--hairline);
+}
+
+.bf-card {
+  background: var(--card-surface);
+  box-shadow: var(--card-shadow);
+  border: 1px solid var(--hairline);
+}
+
+.bf-tactile {
+  transition:
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 220ms ease,
+    border-color 220ms ease,
+    box-shadow 260ms ease;
+}
+
+.bf-tactile:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.bf-ambient-glow {
+  transition:
+    background 480ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 480ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Safe area padding for installed Android PWA */
+.safe-shell {
+  padding-top: max(1rem, env(safe-area-inset-top));
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+
+.safe-player-shell {
+  height: 100dvh;
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-bottom: max(0.85rem, env(safe-area-inset-bottom));
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+
+/* Phase flash for muted visual cues */
+@keyframes bfPhasePulse {
+  0% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.bf-phase-flash {
+  animation: bfPhasePulse 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Responsive Player Layouts:
+   1. Default: Pixel Portrait (stacked)
+   2. Compact Landscape (Pixel 7 Pro / 11 Pro rotated: max-height <= 540px)
+   3. Tablet Living Room (Galaxy Tab S10 FE & Desktop: min-width >= 900px & min-height >= 541px)
+*/
+.player-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: auto 1fr auto;
+  gap: 0.85rem;
+  height: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+}
+
+.player-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 0;
+}
+
+.player-left-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
+.player-right-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  gap: 0.75rem;
+}
+
+.player-ring-box {
+  width: min(74vw, 310px);
+  height: min(74vw, 310px);
+}
+
+.player-countdown-digits {
+  font-size: clamp(4.2rem, 16vw, 6.2rem);
+  line-height: 0.92;
+}
+
+/* Compact Smartphone Landscape (Pixel rotated) */
+@media (orientation: landscape) and (max-height: 540px) {
+  .safe-player-shell {
+    padding-top: max(0.45rem, env(safe-area-inset-top));
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+    padding-left: max(1.25rem, env(safe-area-inset-left));
+    padding-right: max(1.25rem, env(safe-area-inset-right));
+  }
+
+  .player-grid {
+    grid-template-rows: auto 1fr;
+    gap: 0.45rem;
+  }
+
+  .player-stage {
+    flex-direction: row;
+    align-items: center;
+    gap: 1.5rem;
+  }
+
+  .player-left-col {
+    flex: 0 0 42%;
+    height: 100%;
+  }
+
+  .player-right-col {
+    flex: 1;
+    height: 100%;
+    justify-content: space-between;
+    padding-block: 0.25rem;
+  }
+
+  .player-ring-box {
+    width: min(68dvh, 250px);
+    height: min(68dvh, 250px);
+  }
+
+  .player-countdown-digits {
+    font-size: clamp(3.4rem, 15dvh, 5rem);
+  }
+
+  .player-portrait-controls {
+    display: none;
+  }
+
+  .player-inline-controls {
+    display: flex;
+  }
+}
+
+/* Galaxy Tab S10 FE & Desktop Living-Room 2-Column Dashboard */
+@media (min-width: 900px) and (min-height: 541px) {
+  .player-grid {
+    grid-template-rows: auto 1fr;
+    gap: 1.25rem;
+  }
+
+  .player-stage {
+    display: grid;
+    grid-template-columns: 1.18fr 0.92fr;
+    align-items: stretch;
+    gap: 2rem;
+  }
+
+  .player-left-col {
+    justify-content: space-between;
+    padding: 1.75rem;
+    border-radius: 2rem;
+  }
+
+  .player-right-col {
+    justify-content: space-between;
+    gap: 1.25rem;
+  }
+
+  .player-ring-box {
+    width: min(44dvh, 390px);
+    height: min(44dvh, 390px);
+  }
+
+  .player-countdown-digits {
+    font-size: clamp(5.8rem, 11dvh, 8.6rem);
+  }
+
+  .player-portrait-controls {
+    display: none;
+  }
+
+  .player-inline-controls {
+    display: flex;
+  }
+}
+
+@media not ((orientation: landscape) and (max-height: 540px)) {
+  @media not ((min-width: 900px) and (min-height: 541px)) {
+    .player-inline-controls {
+      display: none;
+    }
+    .player-portrait-controls {
+      display: flex;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-ambient-glow,
+  .bf-tactile,
+  .bf-phase-flash {
+    transition: none !important;
+    animation: none !important;
+  }
+}
