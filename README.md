@@ -10,5 +10,6 @@ Eine schlanke, charakterstarke Mobile-First Fitness-App (PWA) für zu Hause — 
 ## Status
 - [x] Projektordner & Planungs-Doku angelegt
 - [x] `/grill-me` komplett abgeschlossen (alle Design-, Architektur-, Security- & Deploy-Entscheidungen fixiert)
-- [ ] Etappe 1 umsetzen & direkt auf Hostinger-VPS hinter Traefik deployen (Live-Test auf Pixel & Galaxy Tab S10 FE)
-- [ ] Etappen 2–5 iterativ ausbauen & jeweils direkt auf dem VPS testen
+- [x] Etappe 1 umgesetzt & live auf dem VPS hinter Traefik deployed (Auth, Haushalts-Profile, Timer-Engine, Player, PWA)
+- [x] Etappe 2 & 3 umgesetzt (28 kuratierte Übungen + eigene Übungen + `https://`-Videolinks, 6 fertige 1-Klick-Workouts, anatomische Z-Anatomy SVG-Muskelkarte Front & Back mit Klick-Filter, 3-Layout-Responsive-Player)
+- [ ] Etappen 4–5 iterativ ausbauen (Workout-Builder, Historie, Heatmap & Kalender)

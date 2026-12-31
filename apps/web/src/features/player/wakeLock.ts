@@ -8,6 +8,18 @@ export function useScreenWakeLock(isRunning: boolean, isPaused: boolean): WakeLo
   );
   const sentinelRef = useRef<WakeLockSentinel | null>(null);
   const pauseTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (sentinelRef.current) {
+        void sentinelRef.current.release().catch(() => {});
+        sentinelRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
@@ -26,31 +38,33 @@ export function useScreenWakeLock(isRunning: boolean, isPaused: boolean): WakeLo
         }
         sentinelRef.current = null;
       }
-      if (!cancelled) setState('inactive');
+      if (mountedRef.current) setState('inactive');
     };
 
     const requestLock = async () => {
       if (document.visibilityState !== 'visible') return;
       if (sentinelRef.current && !sentinelRef.current.released) {
-        setState('active');
+        if (mountedRef.current) setState('active');
         return;
       }
       try {
         const sentinel = await navigator.wakeLock.request('screen');
-        if (cancelled) {
+        if (cancelled || !mountedRef.current) {
           await sentinel.release().catch(() => {});
           return;
         }
         sentinelRef.current = sentinel;
         setState('active');
         sentinel.addEventListener('release', () => {
-          sentinelRef.current = null;
-          if (!cancelled && !isRunning) {
+          if (sentinelRef.current === sentinel) {
+            sentinelRef.current = null;
+          }
+          if (mountedRef.current) {
             setState('inactive');
           }
         });
       } catch {
-        if (!cancelled) setState('blocked');
+        if (!cancelled && mountedRef.current) setState('blocked');
       }
     };
 
@@ -90,16 +104,6 @@ export function useScreenWakeLock(isRunning: boolean, isPaused: boolean): WakeLo
       }
     };
   }, [isRunning, isPaused]);
-
-  // Ensure release on unmount
-  useEffect(() => {
-    return () => {
-      if (sentinelRef.current) {
-        void sentinelRef.current.release().catch(() => {});
-        sentinelRef.current = null;
-      }
-    };
-  }, []);
 
   return state;
 }

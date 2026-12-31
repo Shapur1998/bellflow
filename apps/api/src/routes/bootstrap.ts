@@ -1,5 +1,6 @@
 import {
   updateProfileInputSchema,
+  updateWeightInputSchema,
   type ExerciseDto,
   type ExerciseWeightDto,
   type ProfileDto,
@@ -18,21 +19,7 @@ import {
   workoutBlocks,
   workouts,
 } from '../db/schema.js';
-
-const updateWeightInputSchema = z
-  .object({
-    defaultWeightKg: z.number().min(0).max(64).nullable(),
-    isDoubleKb: z.boolean(),
-  })
-  .strict();
-
-function safeJsonParse<T>(raw: string, fallback: T): T {
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
+import { mapExerciseRow } from './exercises.js';
 
 export async function registerBootstrapRoutes(
   app: FastifyInstance,
@@ -60,25 +47,7 @@ export async function registerBootstrapRoutes(
       audioMode: p.audioMode as ProfileDto['audioMode'],
     }));
 
-    const mappedExercises: ExerciseDto[] = exerciseRows.map((e) => ({
-      id: e.id,
-      slug: e.slug,
-      nameDe: e.nameDe,
-      shortCue: e.shortCue,
-      category: e.category as ExerciseDto['category'],
-      difficulty: e.difficulty as ExerciseDto['difficulty'],
-      isUnilateral: e.isUnilateral,
-      primaryMuscles: safeJsonParse<string[]>(e.primaryMusclesJson, []),
-      secondaryMuscles: safeJsonParse<string[]>(e.secondaryMusclesJson, []),
-      whyGood: e.whyGood,
-      instructions: safeJsonParse<ExerciseDto['instructions']>(e.instructionsJson, {
-        steps: [],
-        breathing: '',
-        commonMistakes: [],
-      }),
-      mediaUrl: e.mediaUrl,
-    }));
-
+    const mappedExercises: ExerciseDto[] = exerciseRows.map(mapExerciseRow);
     const exerciseMap = new Map(mappedExercises.map((e) => [e.id, e]));
 
     const mappedWeights: ExerciseWeightDto[] = weightRows.map((w) => ({
@@ -92,10 +61,19 @@ export async function registerBootstrapRoutes(
       const wBlocks: WorkoutBlockDto[] = blockRows
         .filter((b) => b.workoutId === w.id)
         .map((b) => {
-          const bEx = blockExerciseRows
-            .filter((be) => be.blockId === b.id)
-            .map((be) => exerciseMap.get(be.exerciseId))
-            .filter((ex): ex is ExerciseDto => Boolean(ex));
+          const items = blockExerciseRows.filter((be) => be.blockId === b.id);
+          const bEx: ExerciseDto[] = [];
+          const exerciseNotes: Record<string, string> = {};
+
+          for (const item of items) {
+            const found = exerciseMap.get(item.exerciseId);
+            if (found) {
+              bEx.push(found);
+              if (item.notes) {
+                exerciseNotes[found.id] = item.notes;
+              }
+            }
+          }
 
           return {
             id: b.id,
@@ -109,6 +87,7 @@ export async function registerBootstrapRoutes(
             switchSec: b.switchSec,
             unilateralMode: b.unilateralMode as WorkoutBlockDto['unilateralMode'],
             exercises: bEx,
+            ...(Object.keys(exerciseNotes).length > 0 ? { exerciseNotes } : {}),
           };
         });
 
@@ -183,6 +162,26 @@ export async function registerBootstrapRoutes(
       return reply.code(400).send({ error: 'Ungültige Gewichtseingabe.' });
     }
 
+    const [profileRow] = await db
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(eq(profiles.id, params.data.profileId))
+      .limit(1);
+    if (!profileRow) {
+      return reply.code(404).send({ error: 'Profil nicht gefunden.' });
+    }
+
+    const [exerciseRow] = await db
+      .select({ id: exercises.id })
+      .from(exercises)
+      .where(eq(exercises.id, params.data.exerciseId))
+      .limit(1);
+    if (!exerciseRow) {
+      return reply.code(404).send({ error: 'Übung nicht gefunden.' });
+    }
+
+    const effectiveDoubleKb =
+      body.data.defaultWeightKg === null ? false : body.data.isDoubleKb;
     const now = Date.now();
     await db
       .insert(profileExerciseWeights)
@@ -190,7 +189,7 @@ export async function registerBootstrapRoutes(
         profileId: params.data.profileId,
         exerciseId: params.data.exerciseId,
         defaultWeightKg: body.data.defaultWeightKg,
-        isDoubleKb: body.data.isDoubleKb,
+        isDoubleKb: effectiveDoubleKb,
         notes: '',
         updatedAt: now,
       })
@@ -198,7 +197,7 @@ export async function registerBootstrapRoutes(
         target: [profileExerciseWeights.profileId, profileExerciseWeights.exerciseId],
         set: {
           defaultWeightKg: body.data.defaultWeightKg,
-          isDoubleKb: body.data.isDoubleKb,
+          isDoubleKb: effectiveDoubleKb,
           updatedAt: now,
         },
       });
@@ -207,7 +206,7 @@ export async function registerBootstrapRoutes(
       profileId: params.data.profileId,
       exerciseId: params.data.exerciseId,
       defaultWeightKg: body.data.defaultWeightKg,
-      isDoubleKb: body.data.isDoubleKb,
+      isDoubleKb: effectiveDoubleKb,
     };
   });
 }

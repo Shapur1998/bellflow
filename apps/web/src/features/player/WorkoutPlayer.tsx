@@ -1,23 +1,35 @@
 import {
   KETTLEBELL_WEIGHT_STEPS,
   MUSCLE_LABELS_DE,
-  computeTimerSnapshot,
+  createTimerState,
   createWorkoutTimeline,
+  detectTimerEvents,
   formatClockMs,
   formatWeightLabel,
+  getTimerSnapshotAt,
+  jumpToSegmentState,
+  pauseTimerState,
+  resetTimerState,
+  startTimerState,
   type AudioMode,
   type ExerciseDto,
   type ExerciseWeightDto,
   type ProfileDto,
   type TimelineBlockInput,
+  type TimerClockState,
   type TimerPhaseKind,
+  type TimerSnapshot,
 } from '@bellflow/core';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   Dumbbell,
+  MessageSquare,
+  Minus,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   SkipBack,
   SkipForward,
@@ -25,10 +37,9 @@ import {
   SunMedium,
   Volume2,
   VolumeX,
-  MessageSquare,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { audioEngine } from './audio';
 import { useScreenWakeLock } from './wakeLock';
 
@@ -117,13 +128,15 @@ export function WorkoutPlayer({
   onStartCooldownStretch,
   onExit,
 }: WorkoutPlayerProps) {
+  const rawUid = useId();
+  const ringGradId = `bf-ring-${rawUid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const timeline = useMemo(
     () => createWorkoutTimeline(blocks, { prepSec: 5, blockTransitionSec: 12 }),
     [blocks],
   );
 
-  const [status, setStatus] = useState<'idle' | 'running' | 'paused' | 'finished'>('idle');
-  const [elapsedMs, setElapsedMs] = useState(0);
+  const [clockState, setClockState] = useState<TimerClockState>(() => createTimerState());
+  const [nowMs, setNowMs] = useState<number>(() => performance.now());
   const [flashKey, setFlashKey] = useState(0);
   const [editingWeight, setEditingWeight] = useState<{
     profileId: string;
@@ -132,101 +145,127 @@ export function WorkoutPlayer({
     exerciseName: string;
   } | null>(null);
 
-  // Timestamp refs for 100% drift-free tracking
-  const anchorPerfRef = useRef<number>(0);
-  const baseElapsedRef = useRef<number>(0);
-  const lastFiredSegmentRef = useRef<number>(-1);
-  const lastFiredTickRef = useRef<string>('');
-  const finishPlayedRef = useRef<boolean>(false);
+  const prevSnapshotRef = useRef<TimerSnapshot | null>(null);
+  const lastAnnouncedSegRef = useRef<number>(-1);
 
-  const wakeLockState = useScreenWakeLock(status === 'running', status === 'paused');
+  const snapshot = useMemo(
+    () => getTimerSnapshotAt(clockState, timeline, nowMs),
+    [clockState, timeline, nowMs],
+  );
 
-  const snapshot = useMemo(() => {
-    const modeForSnap = status === 'finished' ? 'paused' : status;
-    return computeTimerSnapshot(timeline, elapsedMs, modeForSnap);
-  }, [timeline, elapsedMs, status]);
+  const effectiveStatus = snapshot.status;
+  const wakeLockState = useScreenWakeLock(
+    effectiveStatus === 'running',
+    effectiveStatus === 'paused',
+  );
 
-  // Reset cleanly when timeline changes (e.g., attaching +5 min stretch!)
+  // Reset cleanly when timeline changes (e.g., attaching +5 min stretch)
   useEffect(() => {
-    setStatus('idle');
-    setElapsedMs(0);
-    baseElapsedRef.current = 0;
-    lastFiredSegmentRef.current = -1;
-    lastFiredTickRef.current = '';
-    finishPlayedRef.current = false;
+    audioEngine.cancelSpeech();
+    setClockState(resetTimerState());
+    setNowMs(performance.now());
+    prevSnapshotRef.current = null;
+    lastAnnouncedSegRef.current = -1;
   }, [timeline]);
+
+  // Cancel any active speech synthesis when leaving the player
+  useEffect(() => {
+    return () => {
+      audioEngine.cancelSpeech();
+    };
+  }, []);
 
   const startTimer = useCallback(() => {
     audioEngine.unlock();
-    if (status === 'finished') {
-      baseElapsedRef.current = 0;
-      setElapsedMs(0);
-      lastFiredSegmentRef.current = -1;
-      lastFiredTickRef.current = '';
-      finishPlayedRef.current = false;
-    }
-    anchorPerfRef.current = performance.now();
-    setStatus('running');
-  }, [status]);
+    const now = performance.now();
+    setClockState((prev) => {
+      const wasFinished =
+        prev.status === 'finished' ||
+        getTimerSnapshotAt(prev, timeline, now).status === 'finished';
+      if (wasFinished) {
+        prevSnapshotRef.current = null;
+        lastAnnouncedSegRef.current = -1;
+      }
+      return startTimerState(
+        wasFinished ? { status: 'finished', accumulatedMs: timeline.totalDurationMs, startedAtMs: null } : prev,
+        timeline,
+        now,
+      );
+    });
+    setNowMs(now);
+  }, [timeline]);
 
   const pauseTimer = useCallback(() => {
-    if (status !== 'running') return;
-    const nowElapsed = baseElapsedRef.current + (performance.now() - anchorPerfRef.current);
-    baseElapsedRef.current = nowElapsed;
-    setElapsedMs(nowElapsed);
-    setStatus('paused');
-  }, [status]);
+    const now = performance.now();
+    audioEngine.cancelSpeech();
+    setClockState((prev) => pauseTimerState(prev, timeline, now));
+    setNowMs(now);
+  }, [timeline]);
+
+  const restartTimer = useCallback(() => {
+    const now = performance.now();
+    audioEngine.cancelSpeech();
+    prevSnapshotRef.current = null;
+    lastAnnouncedSegRef.current = -1;
+    setClockState(resetTimerState());
+    setNowMs(now);
+  }, []);
 
   const togglePlayPause = useCallback(() => {
-    if (status === 'running') {
+    if (effectiveStatus === 'running') {
       pauseTimer();
     } else {
       startTimer();
     }
-  }, [status, pauseTimer, startTimer]);
+  }, [effectiveStatus, pauseTimer, startTimer]);
 
   const jumpToSegment = useCallback(
     (targetIdx: number) => {
+      const now = performance.now();
+      audioEngine.cancelSpeech();
       const clampedIdx = Math.max(0, Math.min(targetIdx, timeline.segments.length - 1));
-      const targetSeg = timeline.segments[clampedIdx];
-      if (!targetSeg) return;
-      baseElapsedRef.current = targetSeg.startMs;
-      anchorPerfRef.current = performance.now();
-      lastFiredSegmentRef.current = clampedIdx - 1;
-      lastFiredTickRef.current = '';
-      finishPlayedRef.current = false;
-      setElapsedMs(targetSeg.startMs);
-      if (status === 'finished') {
-        setStatus('paused');
-      }
+      lastAnnouncedSegRef.current = clampedIdx - 1;
+      prevSnapshotRef.current = null;
+      setClockState((prev) => jumpToSegmentState(prev, timeline, clampedIdx, now));
+      setNowMs(now);
     },
-    [timeline.segments, status],
+    [timeline],
   );
 
-  // Drift-free rAF loop
+  // Drift-free rAF loop + immediate visibility sync
   useEffect(() => {
-    if (status !== 'running') return;
+    if (clockState.status !== 'running') return;
 
     let rafId = 0;
     const tickFrame = () => {
-      const nextElapsed = baseElapsedRef.current + (performance.now() - anchorPerfRef.current);
-      if (nextElapsed >= timeline.totalDurationMs) {
-        baseElapsedRef.current = timeline.totalDurationMs;
-        setElapsedMs(timeline.totalDurationMs);
-        setStatus('finished');
+      const now = performance.now();
+      const nextSnap = getTimerSnapshotAt(clockState, timeline, now);
+      setNowMs(now);
+      if (nextSnap.status === 'finished') {
+        setClockState({
+          status: 'finished',
+          accumulatedMs: timeline.totalDurationMs,
+          startedAtMs: null,
+        });
         return;
       }
-      setElapsedMs(nextElapsed);
       rafId = window.requestAnimationFrame(tickFrame);
     };
 
     rafId = window.requestAnimationFrame(tickFrame);
 
-    // Sync immediately when returning from background tab
     const onVis = () => {
       if (document.visibilityState === 'visible') {
-        const synced = baseElapsedRef.current + (performance.now() - anchorPerfRef.current);
-        setElapsedMs(Math.min(synced, timeline.totalDurationMs));
+        const now = performance.now();
+        setNowMs(now);
+        const nextSnap = getTimerSnapshotAt(clockState, timeline, now);
+        if (nextSnap.status === 'finished') {
+          setClockState({
+            status: 'finished',
+            accumulatedMs: timeline.totalDurationMs,
+            startedAtMs: null,
+          });
+        }
       }
     };
     document.addEventListener('visibilitychange', onVis);
@@ -235,24 +274,26 @@ export function WorkoutPlayer({
       window.cancelAnimationFrame(rafId);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [status, timeline.totalDurationMs]);
+  }, [clockState, timeline]);
 
-  // Audio, TTS & Visual Flash event triggers (fires once per real transition, drops stale cues)
+  // Deterministic audio, TTS & visual flash event dispatcher
   useEffect(() => {
-    if (status === 'finished') {
-      if (!finishPlayedRef.current) {
-        finishPlayedRef.current = true;
-        audioEngine.playFinish(audioMode);
-        setFlashKey((k) => k + 1);
-      }
+    const events = detectTimerEvents(
+      prevSnapshotRef.current,
+      snapshot,
+      lastAnnouncedSegRef.current,
+    );
+    prevSnapshotRef.current = snapshot;
+
+    if (events.finishedNow) {
+      audioEngine.playFinish(audioMode);
+      setFlashKey((k) => k + 1);
       return;
     }
 
-    if (status !== 'running' || !snapshot.segment) return;
-
-    const seg = snapshot.segment;
-    if (seg.index !== lastFiredSegmentRef.current) {
-      lastFiredSegmentRef.current = seg.index;
+    if (events.phaseChanged && snapshot.segment) {
+      const seg = snapshot.segment;
+      lastAnnouncedSegRef.current = seg.index;
       setFlashKey((k) => k + 1);
 
       let voiceLine: string | undefined;
@@ -263,27 +304,47 @@ export function WorkoutPlayer({
           seg.side === 'left' ? ', links' : seg.side === 'right' ? ', rechts' : '';
         voiceLine = seg.exercise ? `${seg.exercise.nameDe}${sideSuffix}` : seg.label;
       } else if (seg.kind === 'rest' || seg.kind === 'round_rest') {
-        voiceLine = seg.nextExercise
-          ? `Pause. Als Nächstes: ${seg.nextExercise.nameDe}`
-          : 'Pause';
+        const prefix = seg.label === 'Block-Wechsel' ? 'Block-Wechsel' : 'Pause';
+        voiceLine =
+          seg.nextLabel && seg.nextLabel !== 'Geschafft'
+            ? `${prefix}. Als Nächstes: ${seg.nextLabel}`
+            : prefix;
+      } else if (seg.kind === 'prep') {
+        voiceLine =
+          seg.nextLabel && seg.nextLabel !== 'Geschafft'
+            ? `Bereit machen: ${seg.nextLabel}`
+            : 'Bereit machen';
       }
 
       audioEngine.playPhaseCue(seg.kind, audioMode, voiceLine);
     }
 
-    // Gentle 3-2-1 countdown ticks (only if segment is >= 4s long)
-    if (
-      seg.durationMs >= 4000 &&
-      snapshot.segmentRemainingSec <= 3 &&
-      snapshot.segmentRemainingSec >= 1
-    ) {
-      const tickId = `${seg.index}:${snapshot.segmentRemainingSec}`;
-      if (tickId !== lastFiredTickRef.current) {
-        lastFiredTickRef.current = tickId;
-        audioEngine.playTick(snapshot.segmentRemainingSec === 1, audioMode);
-      }
+    if (events.countdownTick !== null) {
+      audioEngine.playTick(events.countdownTick === 1, audioMode);
     }
-  }, [status, snapshot, audioMode]);
+  }, [snapshot, audioMode]);
+
+  // Ergonomic keyboard shortcuts on Tablet/Desktop (Space = Play/Pause, Arrows = Skip)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (editingWeight || effectiveStatus === 'finished') return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlayPause();
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        jumpToSegment((snapshot.segmentIndex ?? 0) + 1);
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        jumpToSegment((snapshot.segmentIndex ?? 0) - 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingWeight, effectiveStatus, togglePlayPause, jumpToSegment, snapshot.segmentIndex]);
 
   const activeProfiles = useMemo(() => {
     if (audience.mode === 'partner') return profiles;
@@ -291,23 +352,59 @@ export function WorkoutPlayer({
     return found ? [found] : profiles.slice(0, 1);
   }, [audience, profiles]);
 
-  const getWeight = (profileId: string, exerciseId: string) => {
-    const entry = weights.find((w) => w.profileId === profileId && w.exerciseId === exerciseId);
-    return {
-      kg: entry?.defaultWeightKg ?? null,
-      isDoubleKb: entry?.isDoubleKb ?? false,
-    };
+  const getWeight = useCallback(
+    (profileId: string, exerciseId: string) => {
+      const entry = weights.find((w) => w.profileId === profileId && w.exerciseId === exerciseId);
+      return {
+        kg: entry?.defaultWeightKg ?? null,
+        isDoubleKb: entry?.isDoubleKb ?? false,
+      };
+    },
+    [weights],
+  );
+
+  // Unique weighted/kettlebell exercises used in this session (for quick +2/-2 kg bump on completion screen)
+  const sessionKbExercises = useMemo(() => {
+    const seen = new Map<string, { id: string; nameDe: string }>();
+    for (const blk of blocks) {
+      for (const ex of blk.exercises) {
+        const hasWeight =
+          ex.category === 'kettlebell' ||
+          (ex.category === 'warmup' &&
+            activeProfiles.some((p) => getWeight(p.id, ex.id).kg !== null));
+        if (hasWeight && !seen.has(ex.id)) {
+          seen.set(ex.id, { id: ex.id, nameDe: ex.nameDe });
+        }
+      }
+    }
+    return Array.from(seen.values());
+  }, [blocks, activeProfiles, getWeight]);
+
+  const bumpWeight = (profileId: string, exerciseId: string, delta: number) => {
+    const cur = getWeight(profileId, exerciseId);
+    if (cur.kg === null) {
+      if (delta <= 0) return;
+      void onUpdateWeight(profileId, exerciseId, 4, false).catch(() => {});
+      return;
+    }
+    const nextVal = Math.max(4, Math.min(32, cur.kg + delta));
+    if (nextVal === cur.kg) return;
+    void onUpdateWeight(profileId, exerciseId, nextVal, cur.isDoubleKb).catch(() => {});
   };
 
   const currentSeg = snapshot.segment;
   const activeKind: TimerPhaseKind | 'finished' =
-    status === 'finished' ? 'finished' : currentSeg?.kind ?? 'prep';
+    effectiveStatus === 'finished' ? 'finished' : currentSeg?.kind ?? 'prep';
   const visuals = getPhaseVisuals(activeKind);
 
   const cycleAudioMode = () => {
     const order: AudioMode[] = ['tones', 'tones_and_voice', 'mute'];
     const idx = order.indexOf(audioMode);
-    onAudioModeChange(order[(idx + 1) % order.length]!);
+    const nextMode = order[(idx + 1) % order.length]!;
+    if (nextMode === 'mute') {
+      audioEngine.cancelSpeech();
+    }
+    onAudioModeChange(nextMode);
   };
 
   // Ring geometry
@@ -315,7 +412,7 @@ export function WorkoutPlayer({
   const strokeWidth = 11;
   const radius = (ringSize - strokeWidth * 2) / 2;
   const circumference = 2 * Math.PI * radius;
-  const ringRemainingRatio = status === 'finished' ? 0 : 1 - snapshot.segmentProgress;
+  const ringRemainingRatio = effectiveStatus === 'finished' ? 0 : 1 - snapshot.segmentProgress;
   const dashOffset = circumference * (1 - Math.max(0, Math.min(1, ringRemainingRatio)));
 
   const displayExercise =
@@ -326,37 +423,37 @@ export function WorkoutPlayer({
   const isRestLike =
     currentSeg?.kind === 'rest' || currentSeg?.kind === 'round_rest' || currentSeg?.kind === 'prep';
 
-  const transportControls = (
-    <div className="flex items-center justify-center gap-3.5 sm:gap-5">
+  const renderTransportControls = (compact = false) => (
+    <div className={`flex items-center justify-center ${compact ? 'gap-2.5' : 'gap-3.5 sm:gap-4'}`}>
       <button
         type="button"
         onClick={() => jumpToSegment((currentSeg?.index ?? 0) - 1)}
         disabled={!currentSeg || currentSeg.index <= 0}
         aria-label="Vorherige Phase"
-        className="h-14 w-14 sm:h-15 sm:w-15 rounded-2xl bf-card bf-tactile flex items-center justify-center text-[var(--text-primary)] disabled:opacity-35 cursor-pointer"
+        className={`${compact ? 'h-12 w-12' : 'h-14 w-14 sm:h-15 sm:w-15'} rounded-2xl bf-card bf-tactile flex items-center justify-center text-[var(--text-primary)] disabled:opacity-35 cursor-pointer`}
       >
-        <SkipBack size={22} />
+        <SkipBack size={compact ? 19 : 22} />
       </button>
 
       <button
         type="button"
         onClick={togglePlayPause}
-        aria-label={status === 'running' ? 'Pausieren' : 'Starten'}
-        className="h-16 w-28 sm:h-17 sm:w-36 rounded-2xl text-white font-semibold bf-tactile flex items-center justify-center gap-2 cursor-pointer"
+        aria-label={effectiveStatus === 'running' ? 'Pausieren' : 'Starten'}
+        className={`${compact ? 'h-12 w-32 text-sm' : 'h-16 w-32 sm:h-17 sm:w-40 text-base'} rounded-2xl text-white font-semibold bf-tactile flex items-center justify-center gap-2 cursor-pointer`}
         style={{
           background: `linear-gradient(135deg, ${visuals.from}, ${visuals.to})`,
           boxShadow: `0 16px 32px -12px ${visuals.from}`,
         }}
       >
-        {status === 'running' ? (
+        {effectiveStatus === 'running' ? (
           <>
-            <Pause size={24} fill="currentColor" />
-            <span className="text-base">Pause</span>
+            <Pause size={compact ? 20 : 24} fill="currentColor" />
+            <span>Pause</span>
           </>
         ) : (
           <>
-            <Play size={24} fill="currentColor" />
-            <span className="text-base">{status === 'paused' ? 'Weiter' : 'Los'}</span>
+            <Play size={compact ? 20 : 24} fill="currentColor" />
+            <span>{effectiveStatus === 'paused' ? 'Weiter' : 'Los'}</span>
           </>
         )}
       </button>
@@ -366,17 +463,29 @@ export function WorkoutPlayer({
         onClick={() => jumpToSegment((currentSeg?.index ?? 0) + 1)}
         disabled={!currentSeg || currentSeg.index >= timeline.segments.length - 1}
         aria-label="Nächste Phase"
-        className="h-14 w-14 sm:h-15 sm:w-15 rounded-2xl bf-card bf-tactile flex items-center justify-center text-[var(--text-primary)] disabled:opacity-35 cursor-pointer"
+        className={`${compact ? 'h-12 w-12' : 'h-14 w-14 sm:h-15 sm:w-15'} rounded-2xl bf-card bf-tactile flex items-center justify-center text-[var(--text-primary)] disabled:opacity-35 cursor-pointer`}
       >
-        <SkipForward size={22} />
+        <SkipForward size={compact ? 19 : 22} />
       </button>
+
+      {effectiveStatus !== 'idle' && (
+        <button
+          type="button"
+          onClick={restartTimer}
+          aria-label="Timer zurücksetzen"
+          title="Von vorn starten"
+          className={`${compact ? 'h-12 w-12' : 'h-14 w-14 sm:h-15 sm:w-15'} rounded-2xl bf-card bf-tactile flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer`}
+        >
+          <RotateCcw size={compact ? 18 : 20} />
+        </button>
+      )}
     </div>
   );
 
   // Completion Screen
-  if (status === 'finished') {
+  if (effectiveStatus === 'finished') {
     return (
-      <div className="relative safe-player-shell flex flex-col items-center justify-center overflow-hidden">
+      <div className="relative min-h-[100dvh] safe-shell flex flex-col items-center justify-center overflow-y-auto">
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 bf-ambient-glow"
@@ -384,9 +493,9 @@ export function WorkoutPlayer({
             background: `radial-gradient(circle at 50% 35%, ${visuals.glow} 0%, transparent 62%)`,
           }}
         />
-        <div className="relative z-10 w-full max-w-lg bf-hero rounded-[2rem] p-7 sm:p-10 text-center">
+        <div className="relative z-10 w-full max-w-xl bf-hero rounded-[2rem] p-6 sm:p-9 text-center">
           <div
-            className="mx-auto mb-5 h-16 w-16 rounded-2xl flex items-center justify-center text-white"
+            className="mx-auto mb-4 h-16 w-16 rounded-2xl flex items-center justify-center text-white"
             style={{
               background: `linear-gradient(135deg, ${visuals.from}, ${visuals.to})`,
             }}
@@ -395,12 +504,70 @@ export function WorkoutPlayer({
           </div>
           <p className="micro-label mb-1">Training abgeschlossen</p>
           <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-wide">{title}</h1>
-          <p className="font-mono-num text-lg text-[var(--text-secondary)] mt-2">
+          <p className="font-mono-num text-base sm:text-lg text-[var(--text-secondary)] mt-2">
             Gesamtzeit {formatClockMs(timeline.totalDurationMs)} ·{' '}
             {activeProfiles.map((p) => p.displayName).join(' & ')}
           </p>
 
-          <div className="mt-8 space-y-3">
+          {/* Quick +2 kg / -2 kg standard weight bump */}
+          {sessionKbExercises.length > 0 && (
+            <div className="mt-6 text-left rounded-2xl bg-[var(--surface-subtle)] p-4 space-y-3 border border-[var(--hairline)]">
+              <div className="flex items-center justify-between">
+                <span className="micro-label">Standardgewichte anpassen</span>
+                <span className="text-[11px] text-[var(--text-muted)]">Speichert sofort</span>
+              </div>
+              <div className="space-y-2.5">
+                {sessionKbExercises.slice(0, 6).map((ex) => (
+                  <div
+                    key={ex.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 last:pb-0 border-b last:border-b-0 border-[var(--hairline)]"
+                  >
+                    <span className="text-sm font-medium truncate">{ex.nameDe}</span>
+                    <div className="flex flex-wrap gap-2">
+                      {activeProfiles.map((prof) => {
+                        const w = getWeight(prof.id, ex.id);
+                        return (
+                          <div
+                            key={prof.id}
+                            className="inline-flex items-center gap-1.5 rounded-xl bf-card px-2 py-1"
+                          >
+                            {activeProfiles.length > 1 && (
+                              <span className="text-[11px] text-[var(--text-muted)] pr-0.5">
+                                {prof.displayName}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              disabled={w.kg === null || w.kg <= 4}
+                              onClick={() => bumpWeight(prof.id, ex.id, -2)}
+                              aria-label={`${prof.displayName} ${ex.nameDe} 2 kg leichter`}
+                              className="h-7 w-7 rounded-lg bg-[var(--surface-subtle)] bf-tactile flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                            >
+                              <Minus size={13} />
+                            </button>
+                            <span className="font-mono-num text-xs font-semibold min-w-[54px] text-center">
+                              {formatWeightLabel(w.kg, w.isDoubleKb)}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={w.kg !== null && w.kg >= 32}
+                              onClick={() => bumpWeight(prof.id, ex.id, 2)}
+                              aria-label={`${prof.displayName} ${ex.nameDe} 2 kg schwerer`}
+                              className="h-7 w-7 rounded-lg bg-[var(--surface-subtle)] bf-tactile flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                            >
+                              <Plus size={13} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="mt-7 space-y-3">
             {onStartCooldownStretch && (
               <button
                 type="button"
@@ -452,7 +619,7 @@ export function WorkoutPlayer({
         }}
       />
 
-      {/* Visual pulse overlay on phase transition (especially helpful in mute mode) */}
+      {/* Visual pulse overlay on phase transition */}
       {flashKey > 0 && (
         <div
           key={flashKey}
@@ -466,42 +633,52 @@ export function WorkoutPlayer({
 
       <div className="relative z-10 player-grid">
         {/* Top bar */}
-        <header className="flex items-center justify-between gap-3">
+        <header className="player-header flex items-center justify-between gap-2.5">
           <button
             type="button"
-            onClick={onExit}
+            onClick={() => {
+              audioEngine.cancelSpeech();
+              onExit();
+            }}
             className="h-11 px-3.5 rounded-xl bf-card bf-tactile flex items-center gap-2 text-sm font-medium cursor-pointer"
           >
             <ArrowLeft size={17} />
-            <span className="truncate max-w-[160px] sm:max-w-[260px]">{title}</span>
+            <span className="truncate max-w-[150px] sm:max-w-[280px]">{title}</span>
           </button>
 
           <div className="flex items-center gap-2">
-            {/* Wake Lock badge */}
-            <div
-              title={
-                wakeLockState === 'active'
-                  ? 'Display bleibt aktiv'
-                  : wakeLockState === 'blocked'
-                    ? 'Energiesparmodus blockiert Wake Lock'
-                    : 'Wake Lock bereit'
-              }
-              className="hidden sm:flex items-center gap-1.5 h-10 px-3 rounded-xl bf-card text-xs text-[var(--text-secondary)]"
-            >
-              <SunMedium
-                size={15}
+            {/* Wake Lock badge — always highlighted if blocked by battery saver */}
+            {wakeLockState === 'blocked' ? (
+              <div
+                title="Energiesparmodus blockiert Wake Lock — Display ggf. manuell aktiv halten"
+                className="flex items-center gap-1.5 h-10 px-3 rounded-xl text-xs font-medium border"
                 style={{
-                  color: wakeLockState === 'active' ? 'var(--phase-stretch-from)' : undefined,
+                  background: 'var(--phase-switch-soft)',
+                  borderColor: 'var(--phase-switch-from)',
+                  color: 'var(--phase-switch-from)',
                 }}
-              />
-              <span>
-                {wakeLockState === 'active'
-                  ? 'Display an'
-                  : wakeLockState === 'blocked'
-                    ? 'Sparmodus aktiv'
-                    : 'Wake Lock'}
-              </span>
-            </div>
+              >
+                <AlertTriangle size={14} />
+                <span>Sparmodus</span>
+              </div>
+            ) : (
+              <div
+                title={
+                  wakeLockState === 'active'
+                    ? 'Display bleibt während des Trainings aktiv'
+                    : 'Wake Lock bereit'
+                }
+                className="hidden sm:flex items-center gap-1.5 h-10 px-3 rounded-xl bf-card text-xs text-[var(--text-secondary)]"
+              >
+                <SunMedium
+                  size={15}
+                  style={{
+                    color: wakeLockState === 'active' ? 'var(--phase-stretch-from)' : undefined,
+                  }}
+                />
+                <span>{wakeLockState === 'active' ? 'Display an' : 'Wake Lock'}</span>
+              </div>
+            )}
 
             {/* Audio Mode Cycle */}
             <button
@@ -517,7 +694,7 @@ export function WorkoutPlayer({
               ) : (
                 <Volume2 size={16} style={{ color: visuals.from }} />
               )}
-              <span className="hidden xs:inline">
+              <span className="hidden sm:inline">
                 {audioMode === 'tones'
                   ? 'Töne'
                   : audioMode === 'tones_and_voice'
@@ -528,11 +705,11 @@ export function WorkoutPlayer({
           </div>
         </header>
 
-        {/* Main stage (adapts cleanly to Portrait, Pixel Landscape, and Galaxy Tab S10 FE!) */}
+        {/* Main stage (adapts seamlessly to Pixel Portrait, Pixel Landscape & Galaxy Tab S10 FE!) */}
         <div className="player-stage">
-          {/* Left Column: Hero Ring + Countdown */}
+          {/* Left Column: Hero Ring + Countdown + Tablet Controls */}
           <section className="player-left-col bf-hero rounded-[1.75rem] p-4 sm:p-6 relative overflow-hidden">
-            {/* Phase Header Pill + Overall Progress */}
+            {/* Phase Header Pill + Block & Round Progress */}
             <div className="w-full flex items-center justify-between gap-2 mb-1">
               <span
                 className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wider uppercase"
@@ -541,15 +718,18 @@ export function WorkoutPlayer({
                   color: visuals.from,
                 }}
               >
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ background: visuals.from }}
-                />
+                <span className="h-2 w-2 rounded-full" style={{ background: visuals.from }} />
                 {currentSeg?.label ?? 'Bereit'}
               </span>
 
               <span className="font-mono-num text-xs sm:text-sm text-[var(--text-secondary)]">
-                Runde {currentSeg ? `${String(currentSeg.round).padStart(2, '0')} / ${String(currentSeg.totalRounds).padStart(2, '0')}` : '01 / 01'}
+                {currentSeg && currentSeg.totalBlocks > 1
+                  ? `Block ${currentSeg.blockIndex + 1}/${currentSeg.totalBlocks} · `
+                  : ''}
+                Runde{' '}
+                {currentSeg
+                  ? `${String(currentSeg.round).padStart(2, '0')}/${String(currentSeg.totalRounds).padStart(2, '0')}`
+                  : '01/01'}
               </span>
             </div>
 
@@ -561,7 +741,7 @@ export function WorkoutPlayer({
                 aria-hidden="true"
               >
                 <defs>
-                  <linearGradient id="bf-ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
                     <stop offset="0%" stopColor={visuals.from} />
                     <stop offset="100%" stopColor={visuals.to} />
                   </linearGradient>
@@ -579,14 +759,12 @@ export function WorkoutPlayer({
                   cy={ringSize / 2}
                   r={radius}
                   fill="none"
-                  stroke="url(#bf-ring-grad)"
+                  stroke={`url(#${ringGradId})`}
                   strokeWidth={strokeWidth}
                   strokeLinecap="round"
                   strokeDasharray={circumference}
                   strokeDashoffset={dashOffset}
-                  style={{
-                    transition: 'stroke 420ms ease',
-                  }}
+                  style={{ transition: 'stroke 420ms ease' }}
                 />
               </svg>
 
@@ -602,7 +780,7 @@ export function WorkoutPlayer({
               </div>
             </div>
 
-            {/* Overall Workout Progress Hairline + Inline Controls on Tablet */}
+            {/* Overall Workout Progress Hairline + Tablet Controls */}
             <div className="w-full space-y-3 mt-1">
               <div className="w-full h-1.5 rounded-full bg-[var(--ring-track)] overflow-hidden">
                 <div
@@ -613,31 +791,42 @@ export function WorkoutPlayer({
                   }}
                 />
               </div>
-              <div className="player-inline-controls justify-center pt-1">
-                {transportControls}
+              <div className="player-tablet-controls justify-center pt-1">
+                {renderTransportControls(false)}
               </div>
             </div>
           </section>
 
-          {/* Right Column: Current Exercise, 5-Word Cue, Partner Weights & Next Preview */}
+          {/* Right Column: Current Exercise, 5-Word Cue, Partner Weights, Next Preview & Phone Landscape Controls */}
           <section className="player-right-col min-w-0">
             {/* Active Exercise Card */}
-            <div className="bf-card rounded-[1.5rem] p-4 sm:p-6">
-              <p className="micro-label mb-1">
-                {isRestLike ? 'Gleich geht’s weiter mit' : currentSeg?.blockTitle ?? 'Übung'}
-              </p>
-              <h2 className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-wide leading-tight truncate">
+            <div className="player-exercise-card bf-card rounded-[1.5rem] p-4 sm:p-5 lg:p-6">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <p className="micro-label truncate">
+                  {isRestLike ? 'Gleich geht’s weiter mit' : currentSeg?.blockTitle ?? 'Übung'}
+                </p>
+                {currentSeg?.targetReps && (
+                  <span
+                    className="font-mono-num text-xs font-semibold px-2.5 py-0.5 rounded-full shrink-0"
+                    style={{ background: visuals.soft, color: visuals.from }}
+                  >
+                    {currentSeg.targetReps}
+                  </span>
+                )}
+              </div>
+
+              <h2 className="player-exercise-title font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-wide leading-tight truncate">
                 {displayExercise ? displayExercise.nameDe : currentSeg?.blockTitle ?? title}
               </h2>
               {displayExercise && (
-                <p className="text-sm sm:text-base lg:text-lg text-[var(--text-secondary)] mt-1.5 leading-snug">
+                <p className="player-exercise-cue text-sm sm:text-base lg:text-lg text-[var(--text-secondary)] mt-1 leading-snug">
                   {displayExercise.shortCue}
                 </p>
               )}
 
-              {/* Muscle tags (clean & readable from 3-4 m!) */}
+              {/* Muscle tags (readable from 3–4 m, hidden only on ultra-tight phone landscape) */}
               {displayExercise && displayExercise.primaryMuscles.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 mt-3">
+                <div className="player-muscle-tags flex flex-wrap gap-1.5 mt-3">
                   {displayExercise.primaryMuscles.map((m) => (
                     <span
                       key={m}
@@ -651,41 +840,42 @@ export function WorkoutPlayer({
             </div>
 
             {/* Partner / Solo Weights (big, scannable & tappable to adjust live!) */}
-            {displayExercise && displayExercise.category === 'kettlebell' && (
-              <div
-                className={`grid gap-2.5 ${activeProfiles.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}
-              >
-                {activeProfiles.map((prof) => {
-                  const w = getWeight(prof.id, displayExercise.id);
-                  return (
-                    <button
-                      key={prof.id}
-                      type="button"
-                      onClick={() =>
-                        setEditingWeight({
-                          profileId: prof.id,
-                          profileName: prof.displayName,
-                          exerciseId: displayExercise.id,
-                          exerciseName: displayExercise.nameDe,
-                        })
-                      }
-                      className="bf-card bf-tactile rounded-2xl p-3.5 sm:p-4 text-left flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <div className="micro-label truncate">{prof.displayName}</div>
-                        <div className="font-mono-num text-xl sm:text-2xl font-semibold mt-0.5">
-                          {formatWeightLabel(w.kg, w.isDoubleKb)}
+            {displayExercise &&
+              (displayExercise.category === 'kettlebell' || displayExercise.category === 'warmup') && (
+                <div
+                  className={`grid gap-2.5 ${activeProfiles.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}
+                >
+                  {activeProfiles.map((prof) => {
+                    const w = getWeight(prof.id, displayExercise.id);
+                    return (
+                      <button
+                        key={prof.id}
+                        type="button"
+                        onClick={() =>
+                          setEditingWeight({
+                            profileId: prof.id,
+                            profileName: prof.displayName,
+                            exerciseId: displayExercise.id,
+                            exerciseName: displayExercise.nameDe,
+                          })
+                        }
+                        className="player-weight-btn bf-card bf-tactile rounded-2xl p-3 sm:p-4 text-left flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="micro-label truncate">{prof.displayName}</div>
+                          <div className="player-weight-val font-mono-num text-lg sm:text-2xl font-semibold mt-0.5">
+                            {formatWeightLabel(w.kg, w.isDoubleKb)}
+                          </div>
                         </div>
-                      </div>
-                      <Dumbbell size={18} className="text-[var(--text-muted)] shrink-0" />
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+                        <Dumbbell size={18} className="text-[var(--text-muted)] shrink-0" />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
             {/* Next Preview */}
-            <div className="bf-card rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+            <div className="player-next-card bf-card rounded-2xl px-4 py-2.5 sm:py-3 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <span className="micro-label block">Als Nächstes</span>
                 <span className="text-sm sm:text-base font-medium truncate block">
@@ -696,12 +886,17 @@ export function WorkoutPlayer({
                 {currentSeg ? `${currentSeg.index + 1}/${timeline.segments.length}` : ''}
               </span>
             </div>
+
+            {/* Phone Landscape Controls (in Right Column so Left Ring stays spacious!) */}
+            <div className="player-landscape-controls justify-start pt-0.5">
+              {renderTransportControls(true)}
+            </div>
           </section>
         </div>
 
         {/* Bottom Ergonomic Controls for Portrait Phone */}
         <footer className="player-portrait-controls justify-center pt-1">
-          {transportControls}
+          {renderTransportControls(false)}
         </footer>
       </div>
 
@@ -737,7 +932,9 @@ export function WorkoutPlayer({
               return (
                 <>
                   <div className="flex items-center justify-between mb-4 pb-3 border-b border-[var(--hairline)]">
-                    <span className="text-sm text-[var(--text-secondary)]">Doppel-Kettlebell (2×)</span>
+                    <span className="text-sm text-[var(--text-secondary)]">
+                      Doppel-Kettlebell (2×)
+                    </span>
                     <button
                       type="button"
                       onClick={() =>
@@ -756,7 +953,9 @@ export function WorkoutPlayer({
                         borderColor: current.isDoubleKb
                           ? 'var(--phase-work-from)'
                           : 'var(--hairline)',
-                        color: current.isDoubleKb ? 'var(--phase-work-from)' : 'var(--text-primary)',
+                        color: current.isDoubleKb
+                          ? 'var(--phase-work-from)'
+                          : 'var(--text-primary)',
                       }}
                     >
                       {current.isDoubleKb ? '2× aktiv' : '1× Kugel'}
@@ -778,7 +977,9 @@ export function WorkoutPlayer({
                       className="col-span-2 h-11 rounded-xl font-medium text-xs bf-tactile border cursor-pointer"
                       style={{
                         background:
-                          current.kg === null ? 'var(--phase-stretch-soft)' : 'var(--surface-subtle)',
+                          current.kg === null
+                            ? 'var(--phase-stretch-soft)'
+                            : 'var(--surface-subtle)',
                         borderColor:
                           current.kg === null ? 'var(--phase-stretch-from)' : 'var(--hairline)',
                       }}
@@ -802,12 +1003,14 @@ export function WorkoutPlayer({
                           }}
                           className="h-11 rounded-xl font-mono-num text-sm font-semibold bf-tactile border cursor-pointer"
                           style={{
-                            background: selected ? 'var(--phase-work-soft)' : 'var(--surface-subtle)',
-                            borderColor: selected ? 'var(--phase-work-from)' : 'var(--hairline)',
-                            color: selected ? 'var(--phase-work-from)' : 'var(--text-primary)',
+                            background: selected
+                              ? 'linear-gradient(135deg, var(--phase-work-from), var(--phase-work-to))'
+                              : 'var(--surface-subtle)',
+                            borderColor: selected ? 'transparent' : 'var(--hairline)',
+                            color: selected ? '#FFFFFF' : 'var(--text-primary)',
                           }}
                         >
-                          {current.isDoubleKb ? `2×${kg}` : `${kg} kg`}
+                          {current.isDoubleKb ? `2×${kg}` : `${kg}`}
                         </button>
                       );
                     })}

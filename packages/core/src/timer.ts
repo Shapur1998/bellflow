@@ -4,6 +4,8 @@ export type TimerPhaseKind = 'prep' | 'work' | 'stretch' | 'rest' | 'switch' | '
 
 export type TimerSide = 'left' | 'right' | null;
 
+export type TimerStatus = 'idle' | 'running' | 'paused' | 'finished';
+
 export interface TimelineExercise {
   id: string;
   nameDe: string;
@@ -11,6 +13,7 @@ export interface TimelineExercise {
   category: ExerciseCategory;
   isUnilateral: boolean;
   primaryMuscles: string[];
+  targetReps?: string | null;
 }
 
 export interface TimelineBlockInput {
@@ -34,12 +37,16 @@ export interface TimelineSegment {
   endMs: number;
   durationMs: number;
   blockIndex: number;
+  totalBlocks: number;
   blockTitle: string;
   blockType: BlockType;
   round: number;
   totalRounds: number;
+  exerciseIndexInRound: number;
+  exercisesPerRound: number;
   side: TimerSide;
   exercise: TimelineExercise | null;
+  targetReps: string | null;
   nextExercise: TimelineExercise | null;
   nextLabel: string | null;
 }
@@ -50,7 +57,7 @@ export interface WorkoutTimeline {
 }
 
 export interface TimerSnapshot {
-  status: 'idle' | 'running' | 'paused' | 'finished';
+  status: TimerStatus;
   elapsedMs: number;
   totalDurationMs: number;
   totalRemainingMs: number;
@@ -61,6 +68,18 @@ export interface TimerSnapshot {
   segmentRemainingMs: number;
   segmentRemainingSec: number;
   segmentProgress: number;
+}
+
+export interface TimerClockState {
+  status: TimerStatus;
+  accumulatedMs: number;
+  startedAtMs: number | null;
+}
+
+export interface TimerTransitionEvents {
+  phaseChanged: boolean;
+  finishedNow: boolean;
+  countdownTick: 3 | 2 | 1 | null;
 }
 
 export interface CreateTimelineOptions {
@@ -76,11 +95,21 @@ function workKindForBlock(blockType: BlockType, exercise: TimelineExercise | nul
   return 'work';
 }
 
-function labelForKind(kind: TimerPhaseKind, side: TimerSide): string {
+function labelForKind(
+  kind: TimerPhaseKind,
+  side: TimerSide,
+  blockType: BlockType,
+  isBlockTransition = false,
+): string {
   switch (kind) {
     case 'prep':
       return 'Bereit machen';
     case 'work':
+      if (blockType === 'emom') {
+        if (side === 'left') return 'EMOM · Links';
+        if (side === 'right') return 'EMOM · Rechts';
+        return 'EMOM';
+      }
       if (side === 'left') return 'Arbeit · Links';
       if (side === 'right') return 'Arbeit · Rechts';
       return 'Arbeit';
@@ -93,7 +122,7 @@ function labelForKind(kind: TimerPhaseKind, side: TimerSide): string {
     case 'rest':
       return 'Pause';
     case 'round_rest':
-      return 'Rundenpause';
+      return isBlockTransition ? 'Block-Wechsel' : 'Rundenpause';
   }
 }
 
@@ -101,8 +130,18 @@ export function createWorkoutTimeline(
   blocks: TimelineBlockInput[],
   options: CreateTimelineOptions = {},
 ): WorkoutTimeline {
-  const prepSec = options.prepSec ?? 5;
-  const blockTransitionSec = options.blockTransitionSec ?? 15;
+  const prepSec = Math.max(0, options.prepSec ?? 5);
+  const blockTransitionSec = Math.max(0, options.blockTransitionSec ?? 15);
+  const validBlocks = blocks.filter((b) => {
+    const effectiveWork = b.blockType === 'emom' ? (b.workSec > 0 ? b.workSec : 60) : b.workSec;
+    return b.rounds > 0 && effectiveWork > 0;
+  });
+
+  if (validBlocks.length === 0) {
+    return { segments: [], totalDurationMs: 0 };
+  }
+
+  const totalBlocks = validBlocks.length;
   const rawSegments: Omit<TimelineSegment, 'index' | 'nextExercise' | 'nextLabel'>[] = [];
 
   let cursorMs = 0;
@@ -116,39 +155,60 @@ export function createWorkoutTimeline(
       blockType: BlockType;
       round: number;
       totalRounds: number;
+      exerciseIndexInRound: number;
+      exercisesPerRound: number;
       side: TimerSide;
       exercise: TimelineExercise | null;
+      isBlockTransition?: boolean;
     },
   ) => {
     if (durationSec <= 0) return;
     const durationMs = Math.round(durationSec * 1000);
+    if (durationMs <= 0) return;
+
     rawSegments.push({
       kind,
-      label: labelForKind(kind, meta.side),
+      label: labelForKind(kind, meta.side, meta.blockType, Boolean(meta.isBlockTransition)),
       startMs: cursorMs,
       endMs: cursorMs + durationMs,
       durationMs,
-      ...meta,
+      blockIndex: meta.blockIndex,
+      totalBlocks,
+      blockTitle: meta.blockTitle,
+      blockType: meta.blockType,
+      round: meta.round,
+      totalRounds: meta.totalRounds,
+      exerciseIndexInRound: meta.exerciseIndexInRound,
+      exercisesPerRound: meta.exercisesPerRound,
+      side: meta.side,
+      exercise: meta.exercise,
+      targetReps: meta.exercise?.targetReps ?? null,
     });
     cursorMs += durationMs;
   };
 
-  const firstBlock = blocks[0];
-  const firstExercise = firstBlock?.exercises[0] ?? null;
-  if (firstBlock && prepSec > 0) {
+  const firstBlock = validBlocks[0]!;
+  const firstExercise = firstBlock.exercises[0] ?? null;
+  if (prepSec > 0) {
     pushSegment('prep', prepSec, {
       blockIndex: 0,
       blockTitle: firstBlock.title,
       blockType: firstBlock.blockType,
       round: 1,
       totalRounds: firstBlock.rounds,
+      exerciseIndexInRound: 0,
+      exercisesPerRound: Math.max(1, firstBlock.exercises.length),
       side: null,
       exercise: firstExercise,
     });
   }
 
-  for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
-    const block = blocks[bIdx]!;
+  for (let bIdx = 0; bIdx < validBlocks.length; bIdx++) {
+    const block = validBlocks[bIdx]!;
+    const exercises: (TimelineExercise | null)[] =
+      block.exercises.length > 0 ? block.exercises : [null];
+    const exercisesPerRound = exercises.length;
+
     if (bIdx > 0 && blockTransitionSec > 0) {
       pushSegment('round_rest', blockTransitionSec, {
         blockIndex: bIdx,
@@ -156,13 +216,13 @@ export function createWorkoutTimeline(
         blockType: block.blockType,
         round: 1,
         totalRounds: block.rounds,
+        exerciseIndexInRound: 0,
+        exercisesPerRound,
         side: null,
-        exercise: block.exercises[0] ?? null,
+        exercise: exercises[0] ?? null,
+        isBlockTransition: true,
       });
     }
-
-    const exercises: (TimelineExercise | null)[] =
-      block.exercises.length > 0 ? block.exercises : [null];
 
     for (let round = 1; round <= block.rounds; round++) {
       for (let eIdx = 0; eIdx < exercises.length; eIdx++) {
@@ -170,29 +230,88 @@ export function createWorkoutTimeline(
         const isLastExerciseInRound = eIdx === exercises.length - 1;
         const isLastRound = round === block.rounds;
         const activeKind = workKindForBlock(block.blockType, exercise);
+        const isSequentialUnilateral =
+          Boolean(exercise?.isUnilateral) && block.unilateralMode === 'sequential_sides';
+        const alternateSide: TimerSide =
+          exercise?.isUnilateral && block.unilateralMode === 'alternate_rounds'
+            ? round % 2 === 1
+              ? 'left'
+              : 'right'
+            : null;
 
         if (block.blockType === 'emom') {
           const emomDuration = block.workSec > 0 ? block.workSec : 60;
-          const side: TimerSide =
-            exercise?.isUnilateral && block.unilateralMode === 'alternate_rounds'
-              ? round % 2 === 1
-                ? 'left'
-                : 'right'
-              : null;
-          pushSegment(activeKind, emomDuration, {
-            blockIndex: bIdx,
-            blockTitle: block.title,
-            blockType: block.blockType,
-            round,
-            totalRounds: block.rounds,
-            side,
-            exercise,
-          });
+          if (isSequentialUnilateral) {
+            const safeSwitch =
+              block.switchSec > 0 && emomDuration >= block.switchSec + 4 ? block.switchSec : 0;
+            const workBudget = emomDuration - safeSwitch;
+            const leftSec = Math.floor(workBudget / 2);
+            const rightSec = workBudget - leftSec;
+
+            pushSegment(activeKind, leftSec, {
+              blockIndex: bIdx,
+              blockTitle: block.title,
+              blockType: block.blockType,
+              round,
+              totalRounds: block.rounds,
+              exerciseIndexInRound: eIdx,
+              exercisesPerRound,
+              side: 'left',
+              exercise,
+            });
+            if (safeSwitch > 0) {
+              pushSegment('switch', safeSwitch, {
+                blockIndex: bIdx,
+                blockTitle: block.title,
+                blockType: block.blockType,
+                round,
+                totalRounds: block.rounds,
+                exerciseIndexInRound: eIdx,
+                exercisesPerRound,
+                side: 'right',
+                exercise,
+              });
+            }
+            pushSegment(activeKind, rightSec, {
+              blockIndex: bIdx,
+              blockTitle: block.title,
+              blockType: block.blockType,
+              round,
+              totalRounds: block.rounds,
+              exerciseIndexInRound: eIdx,
+              exercisesPerRound,
+              side: 'right',
+              exercise,
+            });
+          } else {
+            pushSegment(activeKind, emomDuration, {
+              blockIndex: bIdx,
+              blockTitle: block.title,
+              blockType: block.blockType,
+              round,
+              totalRounds: block.rounds,
+              exerciseIndexInRound: eIdx,
+              exercisesPerRound,
+              side: alternateSide,
+              exercise,
+            });
+          }
+
+          if (isLastExerciseInRound && !isLastRound && block.roundRestSec > 0) {
+            pushSegment('round_rest', block.roundRestSec, {
+              blockIndex: bIdx,
+              blockTitle: block.title,
+              blockType: block.blockType,
+              round,
+              totalRounds: block.rounds,
+              exerciseIndexInRound: 0,
+              exercisesPerRound,
+              side: null,
+              exercise: exercises[0] ?? null,
+            });
+          }
           continue;
         }
-
-        const isSequentialUnilateral =
-          Boolean(exercise?.isUnilateral) && block.unilateralMode === 'sequential_sides';
 
         if (isSequentialUnilateral) {
           pushSegment(activeKind, block.workSec, {
@@ -201,6 +320,8 @@ export function createWorkoutTimeline(
             blockType: block.blockType,
             round,
             totalRounds: block.rounds,
+            exerciseIndexInRound: eIdx,
+            exercisesPerRound,
             side: 'left',
             exercise,
           });
@@ -211,6 +332,8 @@ export function createWorkoutTimeline(
               blockType: block.blockType,
               round,
               totalRounds: block.rounds,
+              exerciseIndexInRound: eIdx,
+              exercisesPerRound,
               side: 'right',
               exercise,
             });
@@ -221,23 +344,21 @@ export function createWorkoutTimeline(
             blockType: block.blockType,
             round,
             totalRounds: block.rounds,
+            exerciseIndexInRound: eIdx,
+            exercisesPerRound,
             side: 'right',
             exercise,
           });
         } else {
-          const side: TimerSide =
-            exercise?.isUnilateral && block.unilateralMode === 'alternate_rounds'
-              ? round % 2 === 1
-                ? 'left'
-                : 'right'
-              : null;
           pushSegment(activeKind, block.workSec, {
             blockIndex: bIdx,
             blockTitle: block.title,
             blockType: block.blockType,
             round,
             totalRounds: block.rounds,
-            side,
+            exerciseIndexInRound: eIdx,
+            exercisesPerRound,
+            side: alternateSide,
             exercise,
           });
         }
@@ -249,6 +370,8 @@ export function createWorkoutTimeline(
             blockType: block.blockType,
             round,
             totalRounds: block.rounds,
+            exerciseIndexInRound: eIdx + 1,
+            exercisesPerRound,
             side: null,
             exercise: exercises[eIdx + 1] ?? null,
           });
@@ -261,6 +384,8 @@ export function createWorkoutTimeline(
               blockType: block.blockType,
               round,
               totalRounds: block.rounds,
+              exerciseIndexInRound: 0,
+              exercisesPerRound,
               side: null,
               exercise: exercises[0] ?? null,
             });
@@ -328,7 +453,8 @@ export function computeTimerSnapshot(
     };
   }
 
-  const clamped = Math.max(0, Math.min(elapsedMsRaw, totalDurationMs));
+  const safeElapsed = Number.isFinite(elapsedMsRaw) ? elapsedMsRaw : 0;
+  const clamped = Math.max(0, Math.min(safeElapsed, totalDurationMs));
 
   if (clamped >= totalDurationMs) {
     const lastSeg = timeline.segments[timeline.segments.length - 1]!;
@@ -347,10 +473,18 @@ export function computeTimerSnapshot(
     };
   }
 
+  // Binary search for O(log n) segment lookup on long timelines
+  let low = 0;
+  let high = timeline.segments.length - 1;
   let current = timeline.segments[0]!;
-  for (let i = 0; i < timeline.segments.length; i++) {
-    const seg = timeline.segments[i]!;
-    if (clamped >= seg.startMs && clamped < seg.endMs) {
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const seg = timeline.segments[mid]!;
+    if (clamped < seg.startMs) {
+      high = mid - 1;
+    } else if (clamped >= seg.endMs) {
+      low = mid + 1;
+    } else {
       current = seg;
       break;
     }
@@ -373,6 +507,169 @@ export function computeTimerSnapshot(
     segmentRemainingMs,
     segmentRemainingSec,
     segmentProgress,
+  };
+}
+
+export function createTimerState(): TimerClockState {
+  return {
+    status: 'idle',
+    accumulatedMs: 0,
+    startedAtMs: null,
+  };
+}
+
+export function computeClockElapsedMs(
+  state: TimerClockState,
+  timeline: WorkoutTimeline,
+  nowMs: number,
+): number {
+  if (timeline.totalDurationMs <= 0) return 0;
+  if (state.status === 'finished') return timeline.totalDurationMs;
+  if (state.status === 'running' && state.startedAtMs !== null) {
+    const delta = Math.max(0, nowMs - state.startedAtMs);
+    return Math.min(timeline.totalDurationMs, Math.max(0, state.accumulatedMs + delta));
+  }
+  return Math.min(timeline.totalDurationMs, Math.max(0, state.accumulatedMs));
+}
+
+export function startTimerState(
+  state: TimerClockState,
+  timeline: WorkoutTimeline,
+  nowMs: number,
+): TimerClockState {
+  if (timeline.totalDurationMs <= 0) {
+    return { status: 'finished', accumulatedMs: 0, startedAtMs: null };
+  }
+  if (state.status === 'running') {
+    return state;
+  }
+  const baseMs =
+    state.status === 'finished' || state.accumulatedMs >= timeline.totalDurationMs
+      ? 0
+      : Math.max(0, state.accumulatedMs);
+  return {
+    status: 'running',
+    accumulatedMs: baseMs,
+    startedAtMs: nowMs,
+  };
+}
+
+export function pauseTimerState(
+  state: TimerClockState,
+  timeline: WorkoutTimeline,
+  nowMs: number,
+): TimerClockState {
+  if (state.status !== 'running') {
+    return state;
+  }
+  const elapsed = computeClockElapsedMs(state, timeline, nowMs);
+  if (elapsed >= timeline.totalDurationMs) {
+    return {
+      status: 'finished',
+      accumulatedMs: timeline.totalDurationMs,
+      startedAtMs: null,
+    };
+  }
+  return {
+    status: 'paused',
+    accumulatedMs: elapsed,
+    startedAtMs: null,
+  };
+}
+
+export function resetTimerState(): TimerClockState {
+  return createTimerState();
+}
+
+export function seekTimerState(
+  state: TimerClockState,
+  timeline: WorkoutTimeline,
+  targetMs: number,
+  nowMs: number,
+): TimerClockState {
+  if (timeline.totalDurationMs <= 0) {
+    return { status: 'finished', accumulatedMs: 0, startedAtMs: null };
+  }
+  const clamped = Math.max(0, Math.min(targetMs, timeline.totalDurationMs));
+  if (clamped >= timeline.totalDurationMs) {
+    return {
+      status: 'finished',
+      accumulatedMs: timeline.totalDurationMs,
+      startedAtMs: null,
+    };
+  }
+  if (state.status === 'running') {
+    return {
+      status: 'running',
+      accumulatedMs: clamped,
+      startedAtMs: nowMs,
+    };
+  }
+  return {
+    status: state.status === 'finished' ? 'paused' : state.status,
+    accumulatedMs: clamped,
+    startedAtMs: null,
+  };
+}
+
+export function jumpToSegmentState(
+  state: TimerClockState,
+  timeline: WorkoutTimeline,
+  targetSegmentIndex: number,
+  nowMs: number,
+): TimerClockState {
+  if (timeline.segments.length === 0) {
+    return { status: 'finished', accumulatedMs: 0, startedAtMs: null };
+  }
+  const clampedIdx = Math.max(0, Math.min(targetSegmentIndex, timeline.segments.length - 1));
+  const seg = timeline.segments[clampedIdx]!;
+  return seekTimerState(state, timeline, seg.startMs, nowMs);
+}
+
+export function getTimerSnapshotAt(
+  state: TimerClockState,
+  timeline: WorkoutTimeline,
+  nowMs: number,
+): TimerSnapshot {
+  const elapsedMs = computeClockElapsedMs(state, timeline, nowMs);
+  const modeForSnap: 'idle' | 'running' | 'paused' =
+    state.status === 'finished' ? 'paused' : state.status;
+  return computeTimerSnapshot(timeline, elapsedMs, modeForSnap);
+}
+
+export function detectTimerEvents(
+  prev: TimerSnapshot | null,
+  next: TimerSnapshot,
+  lastAnnouncedSegmentIndex = prev?.status === 'running' ? prev.segmentIndex : -1,
+): TimerTransitionEvents {
+  if (next.status === 'finished') {
+    const finishedNow = prev !== null && prev.status === 'running';
+    return { phaseChanged: false, finishedNow, countdownTick: null };
+  }
+
+  if (next.status !== 'running' || !next.segment) {
+    return { phaseChanged: false, finishedNow: false, countdownTick: null };
+  }
+
+  const phaseChanged = next.segmentIndex !== lastAnnouncedSegmentIndex;
+
+  let countdownTick: 3 | 2 | 1 | null = null;
+  if (
+    next.segment.durationMs >= 4000 &&
+    next.segmentRemainingSec >= 1 &&
+    next.segmentRemainingSec <= 3
+  ) {
+    const prevSameSegment =
+      prev !== null && prev.status === 'running' && prev.segmentIndex === next.segmentIndex;
+    if (!prevSameSegment || prev.segmentRemainingSec !== next.segmentRemainingSec) {
+      countdownTick = next.segmentRemainingSec as 3 | 2 | 1;
+    }
+  }
+
+  return {
+    phaseChanged,
+    finishedNow: false,
+    countdownTick,
   };
 }
 

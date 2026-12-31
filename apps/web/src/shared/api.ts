@@ -1,9 +1,11 @@
 import type {
   AudioMode,
+  CreateExerciseInput,
   ExerciseDto,
   ExerciseWeightDto,
   ProfileDto,
   ThemePreference,
+  UpdateExerciseInput,
   WorkoutDto,
 } from '@bellflow/core';
 
@@ -91,4 +93,22 @@ export const api = {
         body: JSON.stringify({ defaultWeightKg, isDoubleKb }),
       },
     ),
+
+  createExercise: (input: CreateExerciseInput) =>
+    requestJson<ExerciseDto>('/api/exercises', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  updateExercise: (id: string, patch: UpdateExerciseInput) =>
+    requestJson<ExerciseDto>(`/api/exercises/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteExercise: (id: string) =>
+    requestJson<{ deleted: boolean; id: string }>(`/api/exercises/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({}),
+    }),
 };

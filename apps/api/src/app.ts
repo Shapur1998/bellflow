@@ -8,6 +8,7 @@ import { ensureSeedData } from './db/seed.js';
 import { registerSecurityPlugins } from './plugins/security.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerBootstrapRoutes } from './routes/bootstrap.js';
+import { registerExerciseRoutes } from './routes/exercises.js';
 
 export interface BuiltApp {
   app: FastifyInstance;
@@ -38,10 +39,20 @@ export async function buildApp(configOverrides: Partial<AppConfig> = {}): Promis
       'Initialized household account on fresh SQLite database',
     );
   }
+  if (seedResult.addedExercises > 0 || seedResult.addedWorkouts > 0) {
+    app.log.info(
+      {
+        addedExercises: seedResult.addedExercises,
+        addedWorkouts: seedResult.addedWorkouts,
+      },
+      'Synchronized curated starter catalog and preset workouts',
+    );
+  }
 
   await registerSecurityPlugins(app, dbHandle.db, config);
   await registerAuthRoutes(app, dbHandle.db, config);
   await registerBootstrapRoutes(app, dbHandle.db);
+  await registerExerciseRoutes(app, dbHandle.db);
 
   // Serve built SPA static assets when available
   if (config.staticDir && fs.existsSync(config.staticDir)) {

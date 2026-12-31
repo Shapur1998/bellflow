@@ -2,11 +2,14 @@ import type { AudioMode, TimerPhaseKind } from '@bellflow/core';
 
 class BellFlowAudioEngine {
   private ctx: AudioContext | null = null;
+  private cachedGermanVoice: SpeechSynthesisVoice | null = null;
+  private voiceListenerBound = false;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     const AudioCtx =
-      window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
     if (!this.ctx) {
       this.ctx = new AudioCtx({ latencyHint: 'interactive' });
@@ -17,8 +20,58 @@ class BellFlowAudioEngine {
     return this.ctx;
   }
 
+  private resolveGermanVoice(): SpeechSynthesisVoice | null {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+
+    if (!this.voiceListenerBound) {
+      this.voiceListenerBound = true;
+      window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+        this.cachedGermanVoice = null;
+        this.pickGermanVoice();
+      });
+    }
+
+    if (this.cachedGermanVoice) return this.cachedGermanVoice;
+    return this.pickGermanVoice();
+  }
+
+  private pickGermanVoice(): SpeechSynthesisVoice | null {
+    try {
+      const voices = window.speechSynthesis.getVoices();
+      if (!voices || voices.length === 0) return null;
+      // Prefer local de-DE voices for lowest latency on Android Pixel & Galaxy Tab
+      const preferred =
+        voices.find((v) => v.lang.toLowerCase() === 'de-de' && v.localService) ??
+        voices.find((v) => v.lang.toLowerCase() === 'de-de') ??
+        voices.find((v) => v.lang.toLowerCase().startsWith('de'));
+      this.cachedGermanVoice = preferred ?? null;
+      return this.cachedGermanVoice;
+    } catch {
+      return null;
+    }
+  }
+
+  private vibrateSafe(pattern: number | number[]): void {
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    try {
+      navigator.vibrate(pattern);
+    } catch {
+      // Ignore browser vibration restrictions
+    }
+  }
+
   unlock(): void {
     this.ensureContext();
+    this.resolveGermanVoice();
+  }
+
+  cancelSpeech(): void {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
   }
 
   private playTone(
@@ -53,15 +106,19 @@ class BellFlowAudioEngine {
   }
 
   playTick(isFinal = false, mode: AudioMode = 'tones'): void {
-    if (mode === 'mute') return;
-    this.playTone(isFinal ? 784 : 587.33, 0.12, { volume: isFinal ? 0.24 : 0.18, type: 'sine' });
+    if (mode === 'mute') {
+      if (isFinal) this.vibrateSafe(45);
+      return;
+    }
+    this.playTone(isFinal ? 784 : 587.33, 0.12, {
+      volume: isFinal ? 0.24 : 0.17,
+      type: 'sine',
+    });
   }
 
   playPhaseCue(kind: TimerPhaseKind, mode: AudioMode, speechText?: string): void {
     if (mode === 'mute') {
-      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-        navigator.vibrate(kind === 'switch' ? [70, 50, 70] : [90]);
-      }
+      this.vibrateSafe(kind === 'switch' ? [70, 50, 70] : [90]);
       return;
     }
 
@@ -100,9 +157,7 @@ class BellFlowAudioEngine {
 
   playFinish(mode: AudioMode): void {
     if (mode === 'mute') {
-      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-        navigator.vibrate([120, 80, 120, 80, 220]);
-      }
+      this.vibrateSafe([120, 80, 120, 80, 220]);
       return;
     }
     this.playTone(523.25, 0.45, { delaySec: 0, volume: 0.22, type: 'sine' });
@@ -121,10 +176,9 @@ class BellFlowAudioEngine {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'de-DE';
-      utterance.rate = 1.04;
+      utterance.rate = 1.03;
       utterance.pitch = 1.0;
-      const voices = window.speechSynthesis.getVoices();
-      const deVoice = voices.find((v) => v.lang.toLowerCase().startsWith('de'));
+      const deVoice = this.resolveGermanVoice();
       if (deVoice) utterance.voice = deVoice;
       window.speechSynthesis.speak(utterance);
     } catch {

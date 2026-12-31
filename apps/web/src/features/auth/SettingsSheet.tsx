@@ -256,6 +256,10 @@ export function SettingsSheet({
             Alle Geräte abmelden
           </button>
         </div>
+
+        <p className="text-[11px] text-[var(--text-muted)] text-center pt-1">
+          Muscle map: Humanome (humanome.co), from Z-Anatomy and BodyParts3D, CC BY-SA 4.0
+        </p>
       </div>
     </div>
   );

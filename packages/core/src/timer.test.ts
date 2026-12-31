@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeTimerSnapshot,
+  createExerciseInputSchema,
+  createTimerState,
   createWorkoutTimeline,
+  detectTimerEvents,
   formatClockMs,
   formatWeightLabel,
+  getTimerSnapshotAt,
+  jumpToSegmentState,
   loginInputSchema,
+  pauseTimerState,
+  resetTimerState,
+  seekTimerState,
+  startTimerState,
+  updateWeightInputSchema,
   type TimelineExercise,
 } from './index.js';
 
@@ -15,6 +25,7 @@ const swing: TimelineExercise = {
   category: 'kettlebell',
   isUnilateral: false,
   primaryMuscles: ['glutes', 'hamstrings'],
+  targetReps: '15 Wdh.',
 };
 
 const hipFlexor: TimelineExercise = {
@@ -33,6 +44,16 @@ const cleanPress: TimelineExercise = {
   category: 'kettlebell',
   isUnilateral: true,
   primaryMuscles: ['shoulders', 'core'],
+  targetReps: '8 pro Seite',
+};
+
+const gobletSquat: TimelineExercise = {
+  id: 'ex-goblet',
+  nameDe: 'Goblet Squat',
+  shortCue: 'Brust stolz, Knie aktiv nach außen',
+  category: 'kettlebell',
+  isUnilateral: false,
+  primaryMuscles: ['quads', 'glutes'],
 };
 
 describe('createWorkoutTimeline & computeTimerSnapshot', () => {
@@ -62,6 +83,7 @@ describe('createWorkoutTimeline & computeTimerSnapshot', () => {
       'work:40',
     ]);
     expect(timeline.totalDurationMs).toBe(115_000);
+    expect(timeline.segments[1]?.targetReps).toBe('15 Wdh.');
   });
 
   it('handles sequential_sides unilateral stretching (left -> switch -> right)', () => {
@@ -88,6 +110,9 @@ describe('createWorkoutTimeline & computeTimerSnapshot', () => {
       'switch:right:6',
       'stretch:right:45',
     ]);
+    expect(timeline.segments[0]?.label).toBe('Halten · Links');
+    expect(timeline.segments[0]?.nextLabel).toBe('Hüftbeuger-Dehnung (Rechts)');
+    expect(timeline.segments[2]?.nextLabel).toBe('Geschafft');
     expect(timeline.totalDurationMs).toBe(96_000);
   });
 
@@ -115,6 +140,132 @@ describe('createWorkoutTimeline & computeTimerSnapshot', () => {
       'rest:-:1',
       'work:right:2',
     ]);
+    expect(timeline.segments[0]?.label).toBe('Arbeit · Links');
+    expect(timeline.segments[1]?.nextLabel).toBe('One-Arm Clean & Press (Rechts)');
+  });
+
+  it('handles EMOM blocks with alternate_rounds and sequential_sides cleanly', () => {
+    const altTimeline = createWorkoutTimeline(
+      [
+        {
+          id: 'emom-alt',
+          title: 'EMOM 60s',
+          blockType: 'emom',
+          rounds: 2,
+          workSec: 60,
+          restSec: 0,
+          roundRestSec: 0,
+          switchSec: 0,
+          unilateralMode: 'alternate_rounds',
+          exercises: [swing, cleanPress],
+        },
+      ],
+      { prepSec: 0 },
+    );
+
+    expect(
+      altTimeline.segments.map((s) => `${s.label}:${s.side ?? '-'}:${s.durationMs / 1000}`),
+    ).toEqual([
+      'EMOM:-:60',
+      'EMOM · Links:left:60',
+      'EMOM:-:60',
+      'EMOM · Rechts:right:60',
+    ]);
+    expect(altTimeline.totalDurationMs).toBe(240_000);
+
+    const seqTimeline = createWorkoutTimeline(
+      [
+        {
+          id: 'emom-seq',
+          title: 'EMOM Split',
+          blockType: 'emom',
+          rounds: 1,
+          workSec: 60,
+          restSec: 0,
+          roundRestSec: 0,
+          switchSec: 6,
+          unilateralMode: 'sequential_sides',
+          exercises: [cleanPress],
+        },
+      ],
+      { prepSec: 0 },
+    );
+
+    expect(
+      seqTimeline.segments.map((s) => `${s.kind}:${s.side ?? '-'}:${s.durationMs / 1000}`),
+    ).toEqual(['work:left:27', 'switch:right:6', 'work:right:27']);
+    expect(seqTimeline.totalDurationMs).toBe(60_000);
+  });
+
+  it('builds multi-block timelines with block transitions and accurate metadata', () => {
+    const timeline = createWorkoutTimeline(
+      [
+        {
+          id: 'b-main',
+          title: 'Hauptblock',
+          blockType: 'interval',
+          rounds: 1,
+          workSec: 40,
+          restSec: 20,
+          roundRestSec: 0,
+          switchSec: 5,
+          unilateralMode: 'alternate_rounds',
+          exercises: [swing, gobletSquat],
+        },
+        {
+          id: 'b-cool',
+          title: 'Cooldown',
+          blockType: 'hold',
+          rounds: 1,
+          workSec: 30,
+          restSec: 10,
+          roundRestSec: 0,
+          switchSec: 5,
+          unilateralMode: 'sequential_sides',
+          exercises: [hipFlexor],
+        },
+      ],
+      { prepSec: 5, blockTransitionSec: 12 },
+    );
+
+    expect(timeline.segments.map((s) => `${s.blockIndex}:${s.kind}:${s.label}`)).toEqual([
+      '0:prep:Bereit machen',
+      '0:work:Arbeit',
+      '0:rest:Pause',
+      '0:work:Arbeit',
+      '1:round_rest:Block-Wechsel',
+      '1:stretch:Halten · Links',
+      '1:switch:Seitenwechsel',
+      '1:stretch:Halten · Rechts',
+    ]);
+    expect(timeline.segments.every((s) => s.totalBlocks === 2)).toBe(true);
+    expect(timeline.segments[4]?.nextLabel).toBe('Hüftbeuger-Dehnung (Links)');
+  });
+
+  it('handles empty or invalid blocks safely without throwing', () => {
+    const empty = createWorkoutTimeline([]);
+    expect(empty.segments).toEqual([]);
+    expect(empty.totalDurationMs).toBe(0);
+
+    const snap = computeTimerSnapshot(empty, 5000, 'running');
+    expect(snap.status).toBe('finished');
+    expect(snap.segment).toBeNull();
+
+    const zeroRounds = createWorkoutTimeline([
+      {
+        id: 'bad',
+        title: 'Bad',
+        blockType: 'interval',
+        rounds: 0,
+        workSec: 40,
+        restSec: 20,
+        roundRestSec: 0,
+        switchSec: 0,
+        unilateralMode: 'alternate_rounds',
+        exercises: [swing],
+      },
+    ]);
+    expect(zeroRounds.segments).toEqual([]);
   });
 
   it('supports free timer mode without exercises and computes exact drift-free snapshots', () => {
@@ -136,12 +287,16 @@ describe('createWorkoutTimeline & computeTimerSnapshot', () => {
       { prepSec: 5 },
     );
 
-    // At 5.2s we are 0.2s into round 1 work (39.8s left -> displays 40s)
     const snap = computeTimerSnapshot(timeline, 5_200, 'running');
     expect(snap.status).toBe('running');
     expect(snap.segment?.kind).toBe('work');
     expect(snap.segment?.round).toBe(1);
     expect(snap.segmentRemainingSec).toBe(40);
+
+    // Negative elapsedMs clamps cleanly to 0
+    const neg = computeTimerSnapshot(timeline, -1200, 'running');
+    expect(neg.elapsedMs).toBe(0);
+    expect(neg.segmentIndex).toBe(0);
 
     // Jumping past end returns finished cleanly
     const done = computeTimerSnapshot(timeline, 999_999, 'running');
@@ -149,7 +304,133 @@ describe('createWorkoutTimeline & computeTimerSnapshot', () => {
     expect(done.totalRemainingMs).toBe(0);
     expect(done.overallProgress).toBe(1);
   });
+});
 
+describe('Timestamp-based Timer State Machine & Transition Events', () => {
+  const timeline = createWorkoutTimeline(
+    [
+      {
+        id: 'b1',
+        title: 'Intervall',
+        blockType: 'interval',
+        rounds: 2,
+        workSec: 10,
+        restSec: 5,
+        roundRestSec: 0,
+        switchSec: 0,
+        unilateralMode: 'alternate_rounds',
+        exercises: [swing],
+      },
+    ],
+    { prepSec: 5 },
+  );
+  // Segments: [0] prep 0..5000, [1] work 5000..15000, [2] rest 15000..20000, [3] work 20000..30000
+
+  it('maintains zero drift across start, long pause, resume, background tab jump, and restart', () => {
+    let state = createTimerState();
+    expect(getTimerSnapshotAt(state, timeline, 1000).status).toBe('idle');
+
+    // Start at t=10_000
+    state = startTimerState(state, timeline, 10_000);
+    // Advance 6.5s -> 1.5s into work segment 1
+    let snap = getTimerSnapshotAt(state, timeline, 16_500);
+    expect(snap.segmentIndex).toBe(1);
+    expect(snap.elapsedMs).toBe(6_500);
+    expect(snap.segmentRemainingSec).toBe(9);
+
+    // Pause at t=16_500, wait 5 minutes (300_000ms) while paused
+    state = pauseTimerState(state, timeline, 16_500);
+    expect(state.status).toBe('paused');
+    expect(getTimerSnapshotAt(state, timeline, 316_500).elapsedMs).toBe(6_500);
+
+    // Resume at t=316_500
+    state = startTimerState(state, timeline, 316_500);
+    // Simulate background tab sleep for 15s (316_500 + 15_000 = 331_500 -> elapsed 21_500, seg 3!)
+    snap = getTimerSnapshotAt(state, timeline, 331_500);
+    expect(snap.segmentIndex).toBe(3);
+    expect(snap.segment?.round).toBe(2);
+    expect(snap.elapsedMs).toBe(21_500);
+
+    // Advance past end -> finished
+    snap = getTimerSnapshotAt(state, timeline, 400_000);
+    expect(snap.status).toBe('finished');
+    expect(snap.elapsedMs).toBe(30_000);
+
+    // Restart from finished
+    state = startTimerState(
+      { status: 'finished', accumulatedMs: 30_000, startedAtMs: null },
+      timeline,
+      500_000,
+    );
+    snap = getTimerSnapshotAt(state, timeline, 500_200);
+    expect(snap.status).toBe('running');
+    expect(snap.segmentIndex).toBe(0);
+    expect(snap.elapsedMs).toBe(200);
+  });
+
+  it('supports seeking, jumping between segments, and resetting', () => {
+    let state = startTimerState(createTimerState(), timeline, 1_000);
+    state = jumpToSegmentState(state, timeline, 2, 2_000);
+    expect(getTimerSnapshotAt(state, timeline, 2_000).segmentIndex).toBe(2);
+    expect(getTimerSnapshotAt(state, timeline, 2_000).elapsedMs).toBe(15_000);
+
+    // Out-of-bounds segment index clamps cleanly
+    state = jumpToSegmentState(state, timeline, 99, 2_500);
+    expect(getTimerSnapshotAt(state, timeline, 2_500).segmentIndex).toBe(3);
+
+    // Seek to middle of segment 1 while paused
+    state = pauseTimerState(state, timeline, 2_500);
+    state = seekTimerState(state, timeline, 8_000, 3_000);
+    expect(getTimerSnapshotAt(state, timeline, 3_000).status).toBe('paused');
+    expect(getTimerSnapshotAt(state, timeline, 3_000).elapsedMs).toBe(8_000);
+
+    state = resetTimerState();
+    expect(getTimerSnapshotAt(state, timeline, 4_000).status).toBe('idle');
+    expect(getTimerSnapshotAt(state, timeline, 4_000).elapsedMs).toBe(0);
+  });
+
+  it('detects phase changes, 3-2-1 ticks, pause/resume silence, and finish cleanly', () => {
+    const idleSnap = computeTimerSnapshot(timeline, 0, 'idle');
+    const runStart = computeTimerSnapshot(timeline, 100, 'running');
+    expect(detectTimerEvents(idleSnap, runStart, -1)).toEqual({
+      phaseChanged: true,
+      finishedNow: false,
+      countdownTick: null,
+    });
+
+    // At 2.2s into 5s prep (2.8s remaining -> tick 3)
+    const tick3 = computeTimerSnapshot(timeline, 2_200, 'running');
+    expect(detectTimerEvents(runStart, tick3, 0)).toEqual({
+      phaseChanged: false,
+      finishedNow: false,
+      countdownTick: 3,
+    });
+
+    // Same second 2.6s -> no duplicate tick
+    const tick3Again = computeTimerSnapshot(timeline, 2_600, 'running');
+    expect(detectTimerEvents(tick3, tick3Again, 0).countdownTick).toBeNull();
+
+    // Pause and resume in same segment does NOT re-trigger phaseChanged
+    const pausedSnap = computeTimerSnapshot(timeline, 6_000, 'paused');
+    const resumedSnap = computeTimerSnapshot(timeline, 6_050, 'running');
+    expect(detectTimerEvents(pausedSnap, resumedSnap, 1).phaseChanged).toBe(false);
+
+    // Finish event triggers once when transitioning from running -> finished
+    const beforeEnd = computeTimerSnapshot(timeline, 29_500, 'running');
+    const finished = computeTimerSnapshot(timeline, 30_000, 'running');
+    expect(detectTimerEvents(beforeEnd, finished, 3)).toEqual({
+      phaseChanged: false,
+      finishedNow: true,
+      countdownTick: null,
+    });
+    expect(detectTimerEvents(finished, finished, 3).finishedNow).toBe(false);
+    // Initial mount / reset / empty timeline (prev === null or paused) must NOT fire finishedNow
+    expect(detectTimerEvents(null, finished, -1).finishedNow).toBe(false);
+    expect(detectTimerEvents(pausedSnap, finished, 1).finishedNow).toBe(false);
+  });
+});
+
+describe('Formatting & Strict Schemas', () => {
   it('formats clocks and double kettlebell weights cleanly', () => {
     expect(formatClockMs(65_100)).toBe('01:06');
     expect(formatClockMs(0)).toBe('00:00');
@@ -158,12 +439,57 @@ describe('createWorkoutTimeline & computeTimerSnapshot', () => {
     expect(formatWeightLabel(12, true)).toBe('2×12 kg');
   });
 
-  it('rejects unknown fields in strict auth schemas', () => {
-    const res = loginInputSchema.safeParse({
-      username: 'haushalt',
-      password: 'secret',
-      isAdmin: true,
+  it('rejects unknown fields and unsafe URLs in strict schemas', () => {
+    expect(
+      loginInputSchema.safeParse({
+        username: 'haushalt',
+        password: 'secret',
+        isAdmin: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      updateWeightInputSchema.safeParse({
+        defaultWeightKg: 16,
+        isDoubleKb: true,
+      }).success,
+    ).toBe(true);
+
+    // Reject javascript: or http: mediaUrl
+    const badUrl = createExerciseInputSchema.safeParse({
+      nameDe: 'Test Übung',
+      shortCue: 'Kurz und klar bleiben',
+      category: 'kettlebell',
+      difficulty: 'medium',
+      isUnilateral: false,
+      primaryMuscles: ['glutes'],
+      secondaryMuscles: ['core'],
+      whyGood: 'Gute Hüftkraft.',
+      instructions: {
+        steps: ['Aufstellen'],
+        breathing: 'Ausatmen beim Strecken.',
+        commonMistakes: ['Rundrücken'],
+      },
+      mediaUrl: 'javascript:alert(1)',
     });
-    expect(res.success).toBe(false);
+    expect(badUrl.success).toBe(false);
+
+    const goodExercise = createExerciseInputSchema.safeParse({
+      nameDe: 'Kettlebell Windmill',
+      shortCue: 'Blick zur Kugel, Hüfte seitlich schieben',
+      category: 'kettlebell',
+      difficulty: 'hard',
+      isUnilateral: true,
+      primaryMuscles: ['core', 'shoulders'],
+      secondaryMuscles: ['hamstrings', 'glutes'],
+      whyGood: 'Stärkt schräge Bauchmuskeln und Schulterstabilität.',
+      instructions: {
+        steps: ['Kugel gestreckt über Kopf halten', 'Hüfte kontrolliert zur Seite schieben'],
+        breathing: 'Ruhig einatmen beim Absenken, ausatmen beim Aufrichten.',
+        commonMistakes: ['Blick von der Kugel lösen'],
+      },
+      mediaUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    });
+    expect(goodExercise.success).toBe(true);
   });
 });
