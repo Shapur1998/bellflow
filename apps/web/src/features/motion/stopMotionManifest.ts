@@ -9,11 +9,13 @@ export type { MotionPhaseMeta, StopMotionExerciseSpec, StopMotionFrame };
 function buildFrames(
   slug: string,
   phases: Omit<MotionPhaseMeta, 'index'>[],
+  version?: number,
 ): StopMotionFrame[] {
+  const query = version ? `?v=${version}` : '';
   return phases.map((phase, index) => ({
     index,
     ...phase,
-    src: `/exercises/${slug}/frame-${index + 1}.webp`,
+    src: `/exercises/${slug}/frame-${index + 1}.webp${query}`,
   }));
 }
 
@@ -48,7 +50,7 @@ export const STOP_MOTION_MANIFEST: Record<string, StopMotionExerciseSpec> = {
         cueDe: 'Kugel schwebt auf Brusthöhe, Arme locker',
         durationMs: 950,
       },
-    ]),
+    ], 2),
   },
   'ex-goblet-squat': {
     exerciseId: 'ex-goblet-squat',
@@ -203,7 +205,7 @@ export const STOP_MOTION_MANIFEST: Record<string, StopMotionExerciseSpec> = {
         cueDe: 'Kugel schwebt auf Schulterhöhe, Brust gerade',
         durationMs: 950,
       },
-    ]),
+    ], 2),
   },
   'ex-kb-rack-lunge': {
     exerciseId: 'ex-kb-rack-lunge',

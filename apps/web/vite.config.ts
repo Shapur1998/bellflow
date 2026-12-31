@@ -47,7 +47,7 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//, /^\/robots\.txt$/],
         runtimeCaching: [
           {
-            urlPattern: /\/exercises\/.*\.webp$/,
+            urlPattern: /\/exercises\/.*\.webp(?:\?.*)?$/,
             handler: 'CacheFirst',
             options: {
               cacheName: 'bellflow-exercise-frames',
