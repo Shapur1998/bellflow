@@ -1,11 +1,14 @@
 import {
   formatClockMs,
+  type PartnerStyle,
   type ProfileDto,
   type TimelineBlockInput,
   type WorkoutDto,
+  type WorkoutLogDto,
 } from '@bellflow/core';
 import {
   BookOpen,
+  Calendar,
   Clock,
   Flame,
   ListChecks,
@@ -13,11 +16,13 @@ import {
   Play,
   Plus,
   Sparkles,
+  Star,
   Timer,
+  Trash2,
   User,
   Users,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ActiveAudience } from '../player/WorkoutPlayer';
 import {
   isCalmWorkout,
@@ -25,13 +30,17 @@ import {
   workoutToTimelineBlocks,
 } from './workoutUtils';
 
-interface WohnzimmerHubProps {
+export interface WohnzimmerHubProps {
   profiles: ProfileDto[];
   workouts: WorkoutDto[];
+  recentLogs: WorkoutLogDto[];
   exerciseCount: number;
   audience: ActiveAudience;
+  partnerStyle: PartnerStyle;
   onAudienceChange: (next: ActiveAudience) => void;
-  onStartWorkout: (title: string, blocks: TimelineBlockInput[]) => void;
+  onPartnerStyleChange: (next: PartnerStyle) => void;
+  onStartWorkout: (title: string, blocks: TimelineBlockInput[], workoutId?: string) => void;
+  onDeleteLog: (logId: string) => Promise<void>;
   onNavigateTab: (tab: 'catalog' | 'workouts') => void;
 }
 
@@ -50,19 +59,72 @@ const FREE_PRESETS: Array<{
   { label: 'Hold 45s', mode: 'hold', workSec: 45, restSec: 10, rounds: 8 },
 ];
 
+function startOfCurrentWeekMs(now: Date): number {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const dayOfWeek = start.getDay(); // 0 = Sun, 1 = Mon, ...
+  const diffToMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+  start.setDate(start.getDate() - diffToMonday);
+  return start.getTime();
+}
+
+function formatRelativeDateDe(timestampMs: number, now: Date): string {
+  const target = new Date(timestampMs);
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const targetStart = new Date(
+    target.getFullYear(),
+    target.getMonth(),
+    target.getDate(),
+  ).getTime();
+  const diffDays = Math.round((todayStart - targetStart) / 86_400_000);
+
+  if (diffDays === 0) return 'Heute';
+  if (diffDays === 1) return 'Gestern';
+  const dd = String(target.getDate()).padStart(2, '0');
+  const mm = String(target.getMonth() + 1).padStart(2, '0');
+  return `${dd}.${mm}.`;
+}
+
 export function WohnzimmerHub({
   profiles,
   workouts,
+  recentLogs,
   exerciseCount,
   audience,
+  partnerStyle,
   onAudienceChange,
+  onPartnerStyleChange,
   onStartWorkout,
+  onDeleteLog,
   onNavigateTab,
 }: WohnzimmerHubProps) {
   const [freeWork, setFreeWork] = useState(40);
   const [freeRest, setFreeRest] = useState(20);
   const [freeRounds, setFreeRounds] = useState(10);
   const [freeMode, setFreeMode] = useState<FreeTimerMode>('interval');
+  const [confirmDeleteLogId, setConfirmDeleteLogId] = useState<string | null>(null);
+  const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
+
+  const sortedWorkouts = useMemo(
+    () => [...workouts].sort((a, b) => Number(b.isFavorite) - Number(a.isFavorite)),
+    [workouts],
+  );
+
+  const { visibleLogs, weekCount, weekMinutes } = useMemo(() => {
+    const filtered =
+      audience.mode === 'partner'
+        ? recentLogs
+        : recentLogs.filter((log) =>
+            log.participants.some((p) => p.profileId === audience.profileId),
+          );
+    const weekStart = startOfCurrentWeekMs(new Date());
+    const thisWeek = filtered.filter((log) => log.finishedAt >= weekStart);
+    const totalSec = thisWeek.reduce((acc, log) => acc + log.durationSec, 0);
+    return {
+      visibleLogs: filtered.slice(0, 4),
+      weekCount: thisWeek.length,
+      weekMinutes: Math.round(totalSec / 60),
+    };
+  }, [recentLogs, audience]);
 
   const freeTotalMs =
     5000 +
@@ -98,10 +160,23 @@ export function WohnzimmerHub({
     ]);
   };
 
+  const handleConfirmDeleteLog = async (logId: string) => {
+    if (deletingLogId === logId) return;
+    setDeletingLogId(logId);
+    try {
+      await onDeleteLog(logId);
+      setConfirmDeleteLogId(null);
+    } finally {
+      setDeletingLogId(null);
+    }
+  };
+
+  const now = new Date();
+
   return (
     <div className="space-y-6">
       {/* 1-Tap Audience Switch: Wer trainiert heute? */}
-      <section className="bf-hero rounded-[1.75rem] p-4 sm:p-5">
+      <section className="bf-hero rounded-[1.75rem] p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <p className="micro-label">Wer trainiert heute?</p>
@@ -151,6 +226,72 @@ export function WohnzimmerHub({
             </button>
           </div>
         </div>
+
+        {/* Partner Style Switcher (Gleichzeitig vs. Abwechselnd YGIG) */}
+        {audience.mode === 'partner' && (
+          <div className="pt-3 border-t border-[var(--hairline)] space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onPartnerStyleChange('simultaneous')}
+                className="rounded-xl px-3.5 py-2.5 text-left bf-tactile border cursor-pointer"
+                style={{
+                  background:
+                    partnerStyle === 'simultaneous'
+                      ? 'var(--phase-stretch-soft)'
+                      : 'var(--surface-subtle)',
+                  borderColor:
+                    partnerStyle === 'simultaneous'
+                      ? 'var(--phase-stretch-from)'
+                      : 'var(--hairline)',
+                }}
+              >
+                <div
+                  className="text-xs sm:text-sm font-semibold"
+                  style={{
+                    color:
+                      partnerStyle === 'simultaneous'
+                        ? 'var(--phase-stretch-from)'
+                        : 'var(--text-primary)',
+                  }}
+                >
+                  Gleichzeitig
+                </div>
+                <div className="text-[11px] text-[var(--text-secondary)]">Beide zusammen</div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onPartnerStyleChange('ygig')}
+                className="rounded-xl px-3.5 py-2.5 text-left bf-tactile border cursor-pointer"
+                style={{
+                  background:
+                    partnerStyle === 'ygig'
+                      ? 'var(--phase-work-soft)'
+                      : 'var(--surface-subtle)',
+                  borderColor:
+                    partnerStyle === 'ygig' ? 'var(--phase-work-from)' : 'var(--hairline)',
+                }}
+              >
+                <div
+                  className="text-xs sm:text-sm font-semibold"
+                  style={{
+                    color:
+                      partnerStyle === 'ygig'
+                        ? 'var(--phase-work-from)'
+                        : 'var(--text-primary)',
+                  }}
+                >
+                  Abwechselnd (YGIG)
+                </div>
+                <div className="text-[11px] text-[var(--text-secondary)]">Du gehst, ich gehe</div>
+              </button>
+            </div>
+            <p className="text-xs text-[var(--text-muted)] px-0.5">
+              Abwechselnd: einer trainiert, einer pausiert — Dehnen bleibt gemeinsam.
+            </p>
+          </div>
+        )}
       </section>
 
       {/* Ready-to-launch 1-Click Workouts */}
@@ -173,7 +314,7 @@ export function WohnzimmerHub({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {workouts.map((wk) => {
+          {sortedWorkouts.map((wk) => {
             const calm = isCalmWorkout(wk);
             const isEmom = wk.blocks.some((b) => b.blockType === 'emom');
             const accentFrom = calm ? 'var(--phase-stretch-from)' : 'var(--phase-work-from)';
@@ -190,34 +331,46 @@ export function WohnzimmerHub({
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2.5">
-                    <span
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
-                      style={{ background: accentSoft, color: accentFrom }}
-                    >
-                      {calm ? (
-                        <Sparkles size={13} />
-                      ) : isEmom ? (
-                        <Timer size={13} />
-                      ) : (
-                        <Flame size={13} />
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
+                        style={{ background: accentSoft, color: accentFrom }}
+                      >
+                        {calm ? (
+                          <Sparkles size={13} />
+                        ) : isEmom ? (
+                          <Timer size={13} />
+                        ) : (
+                          <Flame size={13} />
+                        )}
+                        {calm ? 'Dehnen & Yoga' : isEmom ? 'EMOM' : 'Kettlebell'}
+                      </span>
+                      {wk.isFavorite && (
+                        <Star
+                          size={14}
+                          fill="currentColor"
+                          style={{ color: 'var(--phase-work-from)' }}
+                          aria-label="Favorit"
+                        />
                       )}
-                      {calm ? 'Dehnen & Yoga' : isEmom ? 'EMOM' : 'Kettlebell'}
-                    </span>
-                    <span className="font-mono-num text-xs text-[var(--text-secondary)] inline-flex items-center gap-1">
+                    </div>
+                    <span className="font-mono-num text-xs text-[var(--text-secondary)] inline-flex items-center gap-1 shrink-0">
                       <Clock size={13} />
                       {workoutDurationLabel(wk)}
                     </span>
                   </div>
 
                   <h3 className="font-display text-2xl font-bold tracking-wide">{wk.title}</h3>
-                  <p className="text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">
-                    {wk.description}
-                  </p>
+                  {wk.description && (
+                    <p className="text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">
+                      {wk.description}
+                    </p>
+                  )}
 
                   <div className="flex flex-wrap gap-1.5 mt-3">
-                    {previewExercises.map((name) => (
+                    {previewExercises.map((name, idx) => (
                       <span
-                        key={name}
+                        key={`${wk.id}-${name}-${idx}`}
                         className="text-xs px-2.5 py-0.5 rounded-lg bg-[var(--surface-subtle)] text-[var(--text-secondary)]"
                       >
                         {name}
@@ -228,7 +381,7 @@ export function WohnzimmerHub({
 
                 <button
                   type="button"
-                  onClick={() => onStartWorkout(wk.title, workoutToTimelineBlocks(wk))}
+                  onClick={() => onStartWorkout(wk.title, workoutToTimelineBlocks(wk), wk.id)}
                   className="w-full h-12 rounded-xl font-semibold text-sm text-white bf-tactile flex items-center justify-center gap-2 cursor-pointer"
                   style={{
                     background: `linear-gradient(135deg, ${accentFrom}, ${accentTo})`,
@@ -424,6 +577,149 @@ export function WohnzimmerHub({
           <Play size={16} fill="currentColor" />
           Freien Timer starten · {formatClockMs(freeTotalMs)}
         </button>
+      </section>
+
+      {/* Compact Recent Training History: Letzte Trainings */}
+      <section className="bf-card rounded-[1.5rem] p-4 sm:p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div
+              className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0"
+              style={{
+                background: 'var(--phase-stretch-soft)',
+                color: 'var(--phase-stretch-from)',
+              }}
+            >
+              <Calendar size={17} />
+            </div>
+            <div>
+              <p className="micro-label">Verlauf</p>
+              <h2 className="font-display text-xl sm:text-2xl font-bold tracking-wide leading-tight">
+                Letzte Trainings
+              </h2>
+            </div>
+          </div>
+
+          <div
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-mono-num text-xs font-semibold"
+            style={{
+              background: 'var(--phase-stretch-soft)',
+              color: 'var(--phase-stretch-from)',
+            }}
+          >
+            <span>
+              Diese Woche: {weekCount} {weekCount === 1 ? 'Training' : 'Trainings'}
+            </span>
+            <span className="opacity-60">·</span>
+            <span>{weekMinutes} Min</span>
+          </div>
+        </div>
+
+        {visibleLogs.length === 0 ? (
+          <p className="text-sm text-[var(--text-secondary)] rounded-xl bg-[var(--surface-subtle)] px-4 py-3">
+            Noch kein Training geloggt — starte oben ein 1-Klick-Workout!
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {visibleLogs.map((log) => {
+              const isConfirming = confirmDeleteLogId === log.id;
+              const isDeleting = deletingLogId === log.id;
+              const isYgig = log.summary.partnerStyle === 'ygig';
+
+              return (
+                <div
+                  key={log.id}
+                  className="rounded-xl bg-[var(--surface-subtle)] border border-[var(--hairline)] px-3.5 py-2.5 flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono-num text-[11px] font-semibold text-[var(--text-muted)]">
+                        {formatRelativeDateDe(log.finishedAt, now)}
+                      </span>
+                      <span className="text-sm font-semibold truncate">{log.title}</span>
+                      <span className="font-mono-num text-xs text-[var(--text-secondary)] inline-flex items-center gap-1">
+                        <Clock size={12} />
+                        {formatClockMs(log.durationSec * 1000)}
+                      </span>
+                      {isYgig && (
+                        <span
+                          className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded-md"
+                          style={{
+                            background: 'var(--phase-work-soft)',
+                            color: 'var(--phase-work-from)',
+                          }}
+                        >
+                          YGIG
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {log.participants.map((p) => (
+                        <span
+                          key={p.profileId}
+                          className="inline-flex items-center gap-1 text-[11px] text-[var(--text-secondary)] bg-[var(--card-surface)] border border-[var(--hairline)] px-2 py-0.5 rounded-full"
+                        >
+                          <span>{p.displayName}</span>
+                          {p.perceivedEffort !== null && (
+                            <span
+                              className="font-mono-num font-semibold"
+                              style={{ color: 'var(--phase-work-from)' }}
+                            >
+                              · RPE {p.perceivedEffort}/5
+                            </span>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+
+                    {log.notes && (
+                      <p className="text-xs text-[var(--text-secondary)] italic truncate">
+                        „{log.notes}“
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="shrink-0 flex items-center gap-1">
+                    {isConfirming ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isDeleting}
+                          onClick={() => void handleConfirmDeleteLog(log.id)}
+                          className="h-8 px-2.5 rounded-lg text-[11px] font-semibold bf-tactile border cursor-pointer disabled:opacity-50"
+                          style={{
+                            background: 'var(--phase-switch-soft)',
+                            borderColor: 'var(--phase-switch-from)',
+                            color: 'var(--phase-switch-from)',
+                          }}
+                        >
+                          {isDeleting ? '…' : 'Sicher?'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteLogId(null)}
+                          className="h-8 px-2 rounded-lg text-[11px] text-[var(--text-muted)] cursor-pointer"
+                        >
+                          Nein
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteLogId(log.id)}
+                        aria-label="Trainingseintrag löschen"
+                        className="h-8 w-8 rounded-lg bf-tactile flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--phase-switch-from)] cursor-pointer"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Quick Entry to Catalog + Anatomical Muscle Map */}

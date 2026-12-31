@@ -241,6 +241,135 @@ export const workoutDtoSchema = z.object({
 });
 export type WorkoutDto = z.infer<typeof workoutDtoSchema>;
 
+// --- Workout Builder CRUD Schemas ---
+
+export const workoutBlockExerciseInputSchema = z
+  .object({
+    exerciseId: z.string().min(1).max(64),
+    notes: z.string().trim().max(60).default(''),
+  })
+  .strict();
+export type WorkoutBlockExerciseInput = z.infer<typeof workoutBlockExerciseInputSchema>;
+
+export const workoutBlockInputSchema = z
+  .object({
+    title: z.string().trim().min(1).max(80),
+    blockType: blockTypeSchema,
+    rounds: z.number().int().min(1).max(60),
+    workSec: z.number().int().min(5).max(3600),
+    restSec: z.number().int().min(0).max(600),
+    roundRestSec: z.number().int().min(0).max(600),
+    switchSec: z.number().int().min(0).max(30),
+    unilateralMode: unilateralModeSchema,
+    exercises: z.array(workoutBlockExerciseInputSchema).max(30),
+  })
+  .strict();
+export type WorkoutBlockInput = z.infer<typeof workoutBlockInputSchema>;
+
+export const createWorkoutInputSchema = z
+  .object({
+    title: z.string().trim().min(2).max(90),
+    description: z.string().trim().max(320).default(''),
+    isFavorite: z.boolean().default(false),
+    blocks: z.array(workoutBlockInputSchema).min(1).max(12),
+  })
+  .strict();
+export type CreateWorkoutInput = z.infer<typeof createWorkoutInputSchema>;
+
+export const updateWorkoutInputSchema = z
+  .object({
+    title: z.string().trim().min(2).max(90).optional(),
+    description: z.string().trim().max(320).optional(),
+    isFavorite: z.boolean().optional(),
+    blocks: z.array(workoutBlockInputSchema).min(1).max(12).optional(),
+  })
+  .strict();
+export type UpdateWorkoutInput = z.infer<typeof updateWorkoutInputSchema>;
+
+// --- Workout Log Schemas & DTOs ---
+
+export const partnerStyleSchema = z.enum(['simultaneous', 'ygig']);
+export type PartnerStyle = z.infer<typeof partnerStyleSchema>;
+
+export const loggedWeightEntrySchema = z
+  .object({
+    kg: z.number().min(2).max(64).nullable(),
+    isDoubleKb: z.boolean(),
+  })
+  .strict();
+export type LoggedWeightEntry = z.infer<typeof loggedWeightEntrySchema>;
+
+export const workoutLogParticipantInputSchema = z
+  .object({
+    profileId: z.string().min(1).max(64),
+    weights: z.record(z.string().max(64), loggedWeightEntrySchema).default({}),
+    perceivedEffort: z.number().int().min(1).max(5).nullable().optional(),
+  })
+  .strict();
+export type WorkoutLogParticipantInput = z.infer<typeof workoutLogParticipantInputSchema>;
+
+export const workoutLogSummarySchema = z
+  .object({
+    exerciseIds: z.array(z.string().max(64)).max(60).default([]),
+    primaryMuscles: z.array(z.string().max(40)).max(20).default([]),
+    blockCount: z.number().int().min(0).max(30).default(1),
+    totalRounds: z.number().int().min(0).max(200).default(1),
+    partnerStyle: partnerStyleSchema.optional(),
+  })
+  .strict();
+export type WorkoutLogSummary = z.infer<typeof workoutLogSummarySchema>;
+
+export const createWorkoutLogInputSchema = z
+  .object({
+    id: z.string().trim().min(8).max(64).optional(),
+    workoutId: z.string().min(1).max(64).nullable().optional(),
+    title: z.string().trim().min(1).max(120),
+    mode: trainingAudienceSchema,
+    startedAt: z.number().int().min(0),
+    finishedAt: z.number().int().min(0),
+    durationSec: z.number().int().min(1).max(86400),
+    summary: workoutLogSummarySchema.default(() => ({
+      exerciseIds: [],
+      primaryMuscles: [],
+      blockCount: 1,
+      totalRounds: 1,
+    })),
+    notes: z.string().trim().max(400).default(''),
+    participants: z.array(workoutLogParticipantInputSchema).min(1).max(4),
+  })
+  .strict();
+export type CreateWorkoutLogInput = z.infer<typeof createWorkoutLogInputSchema>;
+
+export const updateWorkoutLogInputSchema = z
+  .object({
+    notes: z.string().trim().max(400).optional(),
+    participants: z.array(workoutLogParticipantInputSchema).min(1).max(4).optional(),
+  })
+  .strict();
+export type UpdateWorkoutLogInput = z.infer<typeof updateWorkoutLogInputSchema>;
+
+export const workoutLogParticipantDtoSchema = z.object({
+  profileId: z.string(),
+  displayName: z.string(),
+  weights: z.record(z.string(), loggedWeightEntrySchema),
+  perceivedEffort: z.number().int().min(1).max(5).nullable(),
+});
+export type WorkoutLogParticipantDto = z.infer<typeof workoutLogParticipantDtoSchema>;
+
+export const workoutLogDtoSchema = z.object({
+  id: z.string(),
+  workoutId: z.string().nullable(),
+  title: z.string(),
+  mode: trainingAudienceSchema,
+  startedAt: z.number().int(),
+  finishedAt: z.number().int(),
+  durationSec: z.number().int(),
+  summary: workoutLogSummarySchema,
+  notes: z.string(),
+  participants: z.array(workoutLogParticipantDtoSchema),
+});
+export type WorkoutLogDto = z.infer<typeof workoutLogDtoSchema>;
+
 export function formatWeightLabel(weightKg: number | null, isDoubleKb: boolean): string {
   if (weightKg === null || weightKg <= 0) {
     return 'Körpergewicht';

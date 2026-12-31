@@ -4,22 +4,15 @@ import {
   type ExerciseDto,
   type ExerciseWeightDto,
   type ProfileDto,
-  type WorkoutBlockDto,
-  type WorkoutDto,
 } from '@bellflow/core';
 import { asc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { BellFlowDb } from '../db/index.js';
-import {
-  exercises,
-  profileExerciseWeights,
-  profiles,
-  workoutBlockExercises,
-  workoutBlocks,
-  workouts,
-} from '../db/schema.js';
+import { exercises, profileExerciseWeights, profiles } from '../db/schema.js';
 import { mapExerciseRow } from './exercises.js';
+import { loadRecentLogs } from './logs.js';
+import { loadWorkoutsWithBlocks } from './workouts.js';
 
 export async function registerBootstrapRoutes(
   app: FastifyInstance,
@@ -29,15 +22,6 @@ export async function registerBootstrapRoutes(
     const profileRows = await db.select().from(profiles).orderBy(asc(profiles.createdAt));
     const exerciseRows = await db.select().from(exercises).orderBy(asc(exercises.createdAt));
     const weightRows = await db.select().from(profileExerciseWeights);
-    const workoutRows = await db.select().from(workouts).orderBy(asc(workouts.createdAt));
-    const blockRows = await db
-      .select()
-      .from(workoutBlocks)
-      .orderBy(asc(workoutBlocks.orderIndex));
-    const blockExerciseRows = await db
-      .select()
-      .from(workoutBlockExercises)
-      .orderBy(asc(workoutBlockExercises.orderIndex));
 
     const mappedProfiles: ProfileDto[] = profileRows.map((p) => ({
       id: p.id,
@@ -48,7 +32,6 @@ export async function registerBootstrapRoutes(
     }));
 
     const mappedExercises: ExerciseDto[] = exerciseRows.map(mapExerciseRow);
-    const exerciseMap = new Map(mappedExercises.map((e) => [e.id, e]));
 
     const mappedWeights: ExerciseWeightDto[] = weightRows.map((w) => ({
       profileId: w.profileId,
@@ -57,55 +40,15 @@ export async function registerBootstrapRoutes(
       isDoubleKb: w.isDoubleKb,
     }));
 
-    const mappedWorkouts: WorkoutDto[] = workoutRows.map((w) => {
-      const wBlocks: WorkoutBlockDto[] = blockRows
-        .filter((b) => b.workoutId === w.id)
-        .map((b) => {
-          const items = blockExerciseRows.filter((be) => be.blockId === b.id);
-          const bEx: ExerciseDto[] = [];
-          const exerciseNotes: Record<string, string> = {};
-
-          for (const item of items) {
-            const found = exerciseMap.get(item.exerciseId);
-            if (found) {
-              bEx.push(found);
-              if (item.notes) {
-                exerciseNotes[found.id] = item.notes;
-              }
-            }
-          }
-
-          return {
-            id: b.id,
-            orderIndex: b.orderIndex,
-            title: b.title,
-            blockType: b.blockType as WorkoutBlockDto['blockType'],
-            rounds: b.rounds,
-            workSec: b.workSec,
-            restSec: b.restSec,
-            roundRestSec: b.roundRestSec,
-            switchSec: b.switchSec,
-            unilateralMode: b.unilateralMode as WorkoutBlockDto['unilateralMode'],
-            exercises: bEx,
-            ...(Object.keys(exerciseNotes).length > 0 ? { exerciseNotes } : {}),
-          };
-        });
-
-      return {
-        id: w.id,
-        title: w.title,
-        description: w.description,
-        isPreset: w.isPreset,
-        isFavorite: w.isFavorite,
-        blocks: wBlocks,
-      };
-    });
+    const mappedWorkouts = await loadWorkoutsWithBlocks(db);
+    const recentLogs = await loadRecentLogs(db, 30);
 
     return {
       profiles: mappedProfiles,
       exercises: mappedExercises,
       weights: mappedWeights,
       workouts: mappedWorkouts,
+      recentLogs,
     };
   });
 

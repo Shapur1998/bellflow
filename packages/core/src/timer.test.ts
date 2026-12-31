@@ -3,18 +3,30 @@ import {
   computeTimerSnapshot,
   createExerciseInputSchema,
   createTimerState,
+  createWorkoutInputSchema,
+  createWorkoutLogInputSchema,
   createWorkoutTimeline,
   detectTimerEvents,
   formatClockMs,
   formatWeightLabel,
   getTimerSnapshotAt,
   jumpToSegmentState,
+  loggedWeightEntrySchema,
   loginInputSchema,
+  partnerStyleSchema,
   pauseTimerState,
   resetTimerState,
   seekTimerState,
   startTimerState,
   updateWeightInputSchema,
+  updateWorkoutInputSchema,
+  updateWorkoutLogInputSchema,
+  workoutBlockExerciseInputSchema,
+  workoutBlockInputSchema,
+  workoutLogDtoSchema,
+  workoutLogParticipantDtoSchema,
+  workoutLogParticipantInputSchema,
+  workoutLogSummarySchema,
   type TimelineExercise,
 } from './index.js';
 
@@ -491,5 +503,469 @@ describe('Formatting & Strict Schemas', () => {
       mediaUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
     });
     expect(goodExercise.success).toBe(true);
+  });
+
+  it('validates workout builder CRUD and workout log schemas strictly with clean defaults', () => {
+    const validWorkout = createWorkoutInputSchema.parse({
+      title: '  Feierabend Zirkel  ',
+      blocks: [
+        {
+          title: 'Hauptblock',
+          blockType: 'circuit',
+          rounds: 3,
+          workSec: 40,
+          restSec: 20,
+          roundRestSec: 45,
+          switchSec: 5,
+          unilateralMode: 'alternate_rounds',
+          exercises: [{ exerciseId: 'ex-swing' }],
+        },
+      ],
+    });
+    expect(validWorkout.title).toBe('Feierabend Zirkel');
+    expect(validWorkout.description).toBe('');
+    expect(validWorkout.isFavorite).toBe(false);
+    expect(validWorkout.blocks[0]?.exercises[0]?.notes).toBe('');
+
+    expect(
+      createWorkoutInputSchema.safeParse({
+        title: 'Test',
+        blocks: [],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      workoutBlockExerciseInputSchema.safeParse({
+        exerciseId: 'ex-swing',
+        extra: 1,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      workoutBlockInputSchema.safeParse({
+        title: 'Too short work',
+        blockType: 'interval',
+        rounds: 1,
+        workSec: 3,
+        restSec: 10,
+        roundRestSec: 0,
+        switchSec: 5,
+        unilateralMode: 'alternate_rounds',
+        exercises: [],
+      }).success,
+    ).toBe(false);
+
+    expect(updateWorkoutInputSchema.safeParse({ isFavorite: true }).success).toBe(true);
+    expect(updateWorkoutInputSchema.safeParse({ isFavorite: true, unknown: 1 }).success).toBe(
+      false,
+    );
+
+    expect(partnerStyleSchema.safeParse('ygig').success).toBe(true);
+    expect(partnerStyleSchema.safeParse('solo').success).toBe(false);
+    expect(loggedWeightEntrySchema.safeParse({ kg: 16, isDoubleKb: false }).success).toBe(true);
+    expect(loggedWeightEntrySchema.safeParse({ kg: 1, isDoubleKb: false }).success).toBe(false);
+
+    const parsedLog = createWorkoutLogInputSchema.parse({
+      title: 'Abend-Session',
+      mode: 'partner',
+      startedAt: 1_700_000_000_000,
+      finishedAt: 1_700_001_200_000,
+      durationSec: 1200,
+      participants: [{ profileId: 'p1' }, { profileId: 'p2', perceivedEffort: 4 }],
+    });
+    expect(parsedLog.notes).toBe('');
+    expect(parsedLog.summary).toEqual({
+      exerciseIds: [],
+      primaryMuscles: [],
+      blockCount: 1,
+      totalRounds: 1,
+    });
+    expect(parsedLog.participants[0]?.weights).toEqual({});
+
+    expect(
+      workoutLogParticipantInputSchema.safeParse({
+        profileId: 'p1',
+        perceivedEffort: 6,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      workoutLogSummarySchema.safeParse({
+        partnerStyle: 'ygig',
+        exerciseIds: ['ex-swing'],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      updateWorkoutLogInputSchema.safeParse({
+        notes: 'Starkes Tempo!',
+      }).success,
+    ).toBe(true);
+
+    expect(
+      updateWorkoutLogInputSchema.safeParse({
+        notes: 'Bad',
+        mode: 'solo',
+      }).success,
+    ).toBe(false);
+
+    const dtoCheck = workoutLogDtoSchema.safeParse({
+      id: 'log-12345678',
+      workoutId: null,
+      title: 'Abend-Session',
+      mode: 'partner',
+      startedAt: 1_700_000_000_000,
+      finishedAt: 1_700_001_200_000,
+      durationSec: 1200,
+      summary: {
+        exerciseIds: ['ex-swing'],
+        primaryMuscles: ['glutes'],
+        blockCount: 1,
+        totalRounds: 3,
+        partnerStyle: 'ygig',
+      },
+      notes: 'Gut geschwitzt',
+      participants: [
+        workoutLogParticipantDtoSchema.parse({
+          profileId: 'p1',
+          displayName: 'Alex',
+          weights: { 'ex-swing': { kg: 16, isDoubleKb: false } },
+          perceivedEffort: 4,
+        }),
+      ],
+    });
+    expect(dtoCheck.success).toBe(true);
+  });
+});
+
+describe('Partner YGIG Mode in createWorkoutTimeline', () => {
+  const ygigPartners = [
+    { id: 'p0', name: 'Alex' },
+    { id: 'p1', name: 'Sam' },
+  ];
+
+  it('keeps activePartnerIndex and activePartnerName null when YGIG is disabled or incomplete', () => {
+    const disabled = createWorkoutTimeline(
+      [
+        {
+          id: 'b1',
+          title: 'Intervall',
+          blockType: 'interval',
+          rounds: 1,
+          workSec: 30,
+          restSec: 15,
+          roundRestSec: 0,
+          switchSec: 5,
+          unilateralMode: 'alternate_rounds',
+          exercises: [swing],
+        },
+      ],
+      {
+        prepSec: 5,
+        partnerYgig: { enabled: false, partners: ygigPartners },
+      },
+    );
+    expect(disabled.segments).toHaveLength(2);
+    expect(disabled.segments.every((s) => s.activePartnerIndex === null)).toBe(true);
+    expect(disabled.segments.every((s) => s.activePartnerName === null)).toBe(true);
+
+    const singlePartner = createWorkoutTimeline(
+      [
+        {
+          id: 'b1',
+          title: 'Intervall',
+          blockType: 'interval',
+          rounds: 1,
+          workSec: 30,
+          restSec: 15,
+          roundRestSec: 0,
+          switchSec: 5,
+          unilateralMode: 'alternate_rounds',
+          exercises: [swing],
+        },
+      ],
+      {
+        prepSec: 0,
+        partnerYgig: { enabled: true, partners: [{ id: 'p0', name: 'Alex' }] },
+      },
+    );
+    expect(singlePartner.segments).toHaveLength(1);
+    expect(singlePartner.segments[0]?.activePartnerIndex).toBeNull();
+  });
+
+  it('expands interval blocks with Partner 0 -> Partner-Wechsel handoff -> Partner 1 and partner nextLabels', () => {
+    const timeline = createWorkoutTimeline(
+      [
+        {
+          id: 'b-int',
+          title: 'YGIG Intervall',
+          blockType: 'interval',
+          rounds: 2,
+          workSec: 30,
+          restSec: 15,
+          roundRestSec: 25,
+          switchSec: 5,
+          unilateralMode: 'alternate_rounds',
+          exercises: [swing, gobletSquat],
+        },
+      ],
+      {
+        prepSec: 5,
+        partnerYgig: { enabled: true, partners: ygigPartners, handoffSec: 8 },
+      },
+    );
+
+    expect(
+      timeline.segments.map(
+        (s) =>
+          `${s.kind}:${s.label}:${s.durationMs / 1000}:${s.activePartnerIndex ?? '-'}:${s.activePartnerName ?? '-'}`,
+      ),
+    ).toEqual([
+      'prep:Bereit machen:5:-:-',
+      'work:Arbeit:30:0:Alex',
+      'rest:Partner-Wechsel:8:1:Sam',
+      'work:Arbeit:30:1:Sam',
+      'rest:Pause:15:-:-',
+      'work:Arbeit:30:0:Alex',
+      'rest:Partner-Wechsel:8:1:Sam',
+      'work:Arbeit:30:1:Sam',
+      'round_rest:Rundenpause:25:-:-',
+      'work:Arbeit:30:0:Alex',
+      'rest:Partner-Wechsel:8:1:Sam',
+      'work:Arbeit:30:1:Sam',
+      'rest:Pause:15:-:-',
+      'work:Arbeit:30:0:Alex',
+      'rest:Partner-Wechsel:8:1:Sam',
+      'work:Arbeit:30:1:Sam',
+    ]);
+
+    expect(timeline.segments[0]?.nextLabel).toBe('Kettlebell Swing · Alex');
+    expect(timeline.segments[1]?.nextLabel).toBe('Kettlebell Swing · Sam');
+    expect(timeline.segments[2]?.exercise?.id).toBe('ex-swing');
+    expect(timeline.segments[2]?.nextLabel).toBe('Kettlebell Swing · Sam');
+    expect(timeline.segments[3]?.nextLabel).toBe('Goblet Squat · Alex');
+    expect(timeline.segments[15]?.nextLabel).toBe('Geschafft');
+  });
+
+  it('defaults handoffSec to block.restSec (or 10s when restSec is 0) and expands free blocks', () => {
+    const timeline = createWorkoutTimeline(
+      [
+        {
+          id: 'free-ygig',
+          title: 'Freier Timer',
+          blockType: 'free',
+          rounds: 1,
+          workSec: 20,
+          restSec: 0,
+          roundRestSec: 0,
+          switchSec: 0,
+          unilateralMode: 'alternate_rounds',
+          exercises: [],
+        },
+      ],
+      {
+        prepSec: 0,
+        partnerYgig: { enabled: true, partners: ygigPartners },
+      },
+    );
+
+    expect(
+      timeline.segments.map((s) => `${s.kind}:${s.label}:${s.durationMs / 1000}:${s.activePartnerName}`),
+    ).toEqual([
+      'work:Arbeit:20:Alex',
+      'rest:Partner-Wechsel:10:Sam',
+      'work:Arbeit:20:Sam',
+    ]);
+    expect(timeline.segments[0]?.nextLabel).toBe('Freier Timer · Runde 1/1 · Sam');
+  });
+
+  it('handles YGIG unilateral sequential_sides and alternate_rounds cleanly', () => {
+    const seqTimeline = createWorkoutTimeline(
+      [
+        {
+          id: 'b-uni-seq',
+          title: 'Unilateral Seq',
+          blockType: 'interval',
+          rounds: 1,
+          workSec: 25,
+          restSec: 12,
+          roundRestSec: 0,
+          switchSec: 5,
+          unilateralMode: 'sequential_sides',
+          exercises: [cleanPress],
+        },
+      ],
+      {
+        prepSec: 0,
+        partnerYgig: { enabled: true, partners: ygigPartners },
+      },
+    );
+
+    expect(
+      seqTimeline.segments.map(
+        (s) => `${s.kind}:${s.side ?? '-'}:${s.durationMs / 1000}:${s.activePartnerName ?? '-'}`,
+      ),
+    ).toEqual([
+      'work:left:25:Alex',
+      'switch:right:5:Alex',
+      'work:right:25:Alex',
+      'rest:-:12:Sam',
+      'work:left:25:Sam',
+      'switch:right:5:Sam',
+      'work:right:25:Sam',
+    ]);
+    expect(seqTimeline.segments[0]?.nextLabel).toBe('One-Arm Clean & Press (Rechts) · Alex');
+    expect(seqTimeline.segments[2]?.nextLabel).toBe('One-Arm Clean & Press (Links) · Sam');
+    expect(seqTimeline.segments[3]?.label).toBe('Partner-Wechsel');
+
+    const altTimeline = createWorkoutTimeline(
+      [
+        {
+          id: 'b-uni-alt',
+          title: 'Unilateral Alt',
+          blockType: 'interval',
+          rounds: 2,
+          workSec: 20,
+          restSec: 10,
+          roundRestSec: 0,
+          switchSec: 0,
+          unilateralMode: 'alternate_rounds',
+          exercises: [cleanPress],
+        },
+      ],
+      {
+        prepSec: 0,
+        partnerYgig: { enabled: true, partners: ygigPartners, handoffSec: 6 },
+      },
+    );
+
+    expect(
+      altTimeline.segments.map(
+        (s) => `${s.kind}:${s.side ?? '-'}:r${s.round}:${s.activePartnerName ?? '-'}`,
+      ),
+    ).toEqual([
+      'work:left:r1:Alex',
+      'rest:-:r1:Sam',
+      'work:left:r1:Sam',
+      'rest:-:r1:-',
+      'work:right:r2:Alex',
+      'rest:-:r2:Sam',
+      'work:right:r2:Sam',
+    ]);
+  });
+
+  it('alternates full EMOM minute slots between Partner 0 and Partner 1 in YGIG mode', () => {
+    const emomTimeline = createWorkoutTimeline(
+      [
+        {
+          id: 'b-emom',
+          title: 'YGIG EMOM',
+          blockType: 'emom',
+          rounds: 2,
+          workSec: 60,
+          restSec: 0,
+          roundRestSec: 0,
+          switchSec: 0,
+          unilateralMode: 'alternate_rounds',
+          exercises: [swing, cleanPress],
+        },
+      ],
+      {
+        prepSec: 0,
+        partnerYgig: { enabled: true, partners: ygigPartners },
+      },
+    );
+
+    expect(
+      emomTimeline.segments.map(
+        (s) =>
+          `${s.exercise?.id}:${s.side ?? '-'}:r${s.round}:${s.durationMs / 1000}:${s.activePartnerIndex}:${s.activePartnerName}`,
+      ),
+    ).toEqual([
+      'ex-swing:-:r1:60:0:Alex',
+      'ex-swing:-:r1:60:1:Sam',
+      'ex-cp:left:r1:60:0:Alex',
+      'ex-cp:left:r1:60:1:Sam',
+      'ex-swing:-:r2:60:0:Alex',
+      'ex-swing:-:r2:60:1:Sam',
+      'ex-cp:right:r2:60:0:Alex',
+      'ex-cp:right:r2:60:1:Sam',
+    ]);
+    expect(emomTimeline.totalDurationMs).toBe(480_000);
+    expect(emomTimeline.segments[1]?.nextLabel).toBe('One-Arm Clean & Press (Links) · Alex');
+  });
+
+  it('keeps hold blocks and all-stretching/yoga blocks simultaneous even when YGIG is enabled', () => {
+    const timeline = createWorkoutTimeline(
+      [
+        {
+          id: 'b-main',
+          title: 'Kraft',
+          blockType: 'interval',
+          rounds: 1,
+          workSec: 30,
+          restSec: 10,
+          roundRestSec: 0,
+          switchSec: 0,
+          unilateralMode: 'alternate_rounds',
+          exercises: [swing],
+        },
+        {
+          id: 'b-hold',
+          title: 'Cooldown Hold',
+          blockType: 'hold',
+          rounds: 1,
+          workSec: 40,
+          restSec: 10,
+          roundRestSec: 0,
+          switchSec: 5,
+          unilateralMode: 'sequential_sides',
+          exercises: [hipFlexor],
+        },
+        {
+          id: 'b-stretch-interval',
+          title: 'Yoga Flow',
+          blockType: 'interval',
+          rounds: 1,
+          workSec: 35,
+          restSec: 10,
+          roundRestSec: 0,
+          switchSec: 5,
+          unilateralMode: 'alternate_rounds',
+          exercises: [
+            {
+              id: 'yo-1',
+              nameDe: 'Herabschauender Hund',
+              shortCue: 'Fersen sanft Richtung Boden',
+              category: 'yoga',
+              isUnilateral: false,
+              primaryMuscles: ['hamstrings'],
+            },
+          ],
+        },
+      ],
+      {
+        prepSec: 0,
+        blockTransitionSec: 10,
+        partnerYgig: { enabled: true, partners: ygigPartners, handoffSec: 8 },
+      },
+    );
+
+    expect(
+      timeline.segments.map(
+        (s) => `${s.blockIndex}:${s.kind}:${s.label}:${s.activePartnerName ?? '-'}`,
+      ),
+    ).toEqual([
+      '0:work:Arbeit:Alex',
+      '0:rest:Partner-Wechsel:Sam',
+      '0:work:Arbeit:Sam',
+      '1:round_rest:Block-Wechsel:-',
+      '1:stretch:Halten · Links:-',
+      '1:switch:Seitenwechsel:-',
+      '1:stretch:Halten · Rechts:-',
+      '2:round_rest:Block-Wechsel:-',
+      '2:stretch:Halten & Atmen:-',
+    ]);
+    expect(timeline.segments[2]?.nextLabel).toBe('Hüftbeuger-Dehnung (Links)');
   });
 });

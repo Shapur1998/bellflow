@@ -540,3 +540,475 @@ describe('BellFlow Exercises, Personal Weights & Non-Destructive Seed Migration'
     }
   });
 });
+
+describe('BellFlow Etappe 4: Workout Builder CRUD & Workout Logs', () => {
+  it('enforces 401 auth on /api/workouts and /api/logs endpoints', async () => {
+    const app = await createTestApp();
+
+    const getWorkouts = await app.inject({ method: 'GET', url: '/api/workouts' });
+    expect(getWorkouts.statusCode).toBe(401);
+
+    const postWorkout = await app.inject({
+      method: 'POST',
+      url: '/api/workouts',
+      headers: {
+        origin: 'https://bellflow.example.com',
+        'content-type': 'application/json',
+      },
+      payload: { title: 'Test', blocks: [] },
+    });
+    expect(postWorkout.statusCode).toBe(401);
+
+    const getLogs = await app.inject({ method: 'GET', url: '/api/logs' });
+    expect(getLogs.statusCode).toBe(401);
+
+    const postLog = await app.inject({
+      method: 'POST',
+      url: '/api/logs',
+      headers: {
+        origin: 'https://bellflow.example.com',
+        'content-type': 'application/json',
+      },
+      payload: {},
+    });
+    expect(postLog.statusCode).toBe(401);
+  });
+
+  it('supports custom multi-block workout CRUD, preset protection, favorite ordering, and duplication', async () => {
+    const app = await createTestApp();
+    const cookieHeader = await loginAndGetCookie(app);
+    const headers = {
+      cookie: cookieHeader,
+      origin: 'https://bellflow.example.com',
+      'content-type': 'application/json',
+    };
+
+    // Initial seeded presets
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/workouts',
+      headers: { cookie: cookieHeader },
+    });
+    expect(listRes.statusCode).toBe(200);
+    const initialWorkouts = listRes.json();
+    expect(initialWorkouts).toHaveLength(6);
+    const presetWorkout = initialWorkouts.find(
+      (w: { isPreset: boolean; isFavorite: boolean }) => w.isPreset && !w.isFavorite,
+    );
+    expect(presetWorkout).toBeDefined();
+
+    // Reject unknown exerciseId on create
+    const badCreate = await app.inject({
+      method: 'POST',
+      url: '/api/workouts',
+      headers,
+      payload: {
+        title: 'Ungültiges Workout',
+        description: 'Enthält unbekannte Übung',
+        blocks: [
+          {
+            title: 'Hauptblock',
+            blockType: 'interval',
+            rounds: 3,
+            workSec: 40,
+            restSec: 20,
+            roundRestSec: 60,
+            switchSec: 5,
+            unilateralMode: 'sequential_sides',
+            exercises: [{ exerciseId: 'ex-does-not-exist', notes: '' }],
+          },
+        ],
+      },
+    });
+    expect(badCreate.statusCode).toBe(400);
+
+    // Create multi-block custom workout
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/workouts',
+      headers,
+      payload: {
+        title: 'Abend-Kraft & Core',
+        description: 'Zwei Blöcke für Kraft und Rumpf',
+        isFavorite: false,
+        blocks: [
+          {
+            title: 'Warm-up',
+            blockType: 'interval',
+            rounds: 2,
+            workSec: 30,
+            restSec: 15,
+            roundRestSec: 30,
+            switchSec: 5,
+            unilateralMode: 'sequential_sides',
+            exercises: [{ exerciseId: 'ex-clean-press', notes: 'Locker starten' }],
+          },
+          {
+            title: 'Kettlebell Power',
+            blockType: 'emom',
+            rounds: 4,
+            workSec: 45,
+            restSec: 15,
+            roundRestSec: 60,
+            switchSec: 5,
+            unilateralMode: 'alternate_rounds',
+            exercises: [
+              { exerciseId: 'ex-kb-swing', notes: 'Explosiv' },
+              { exerciseId: 'ex-goblet-squat', notes: 'Tief bleiben' },
+            ],
+          },
+        ],
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const created = createRes.json();
+    expect(created.id).toMatch(/^wk-custom-/);
+    expect(created.isPreset).toBe(false);
+    expect(created.isFavorite).toBe(false);
+    expect(created.blocks).toHaveLength(2);
+    expect(created.blocks[0].orderIndex).toBe(0);
+    expect(created.blocks[0].exerciseNotes).toEqual({ 'ex-clean-press': 'Locker starten' });
+    expect(created.blocks[1].exercises.map((e: { id: string }) => e.id)).toEqual([
+      'ex-kb-swing',
+      'ex-goblet-squat',
+    ]);
+
+    // Edit custom workout (including atomic block replacement)
+    const patchCustomRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/workouts/${created.id}`,
+      headers,
+      payload: {
+        title: 'Abend-Kraft & Core v2',
+        isFavorite: true,
+        blocks: [
+          {
+            title: 'Kompakt-Zirkel',
+            blockType: 'circuit',
+            rounds: 5,
+            workSec: 40,
+            restSec: 20,
+            roundRestSec: 45,
+            switchSec: 5,
+            unilateralMode: 'sequential_sides',
+            exercises: [{ exerciseId: 'ex-kb-swing', notes: 'Spannung halten' }],
+          },
+        ],
+      },
+    });
+    expect(patchCustomRes.statusCode).toBe(200);
+    const patchedCustom = patchCustomRes.json();
+    expect(patchedCustom.title).toBe('Abend-Kraft & Core v2');
+    expect(patchedCustom.isFavorite).toBe(true);
+    expect(patchedCustom.blocks).toHaveLength(1);
+    expect(patchedCustom.blocks[0].title).toBe('Kompakt-Zirkel');
+    expect(patchedCustom.blocks[0].exercises).toHaveLength(1);
+
+    // Reject unknown exerciseId on custom workout PATCH
+    const badPatchBlocks = await app.inject({
+      method: 'PATCH',
+      url: `/api/workouts/${created.id}`,
+      headers,
+      payload: {
+        blocks: [
+          {
+            title: 'Kaputt',
+            blockType: 'interval',
+            rounds: 2,
+            workSec: 30,
+            restSec: 15,
+            roundRestSec: 0,
+            switchSec: 5,
+            unilateralMode: 'sequential_sides',
+            exercises: [{ exerciseId: 'ex-missing-999', notes: '' }],
+          },
+        ],
+      },
+    });
+    expect(badPatchBlocks.statusCode).toBe(400);
+
+    // Preset protection: toggling isFavorite is allowed
+    const favPresetRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/workouts/${presetWorkout.id}`,
+      headers,
+      payload: { isFavorite: true },
+    });
+    expect(favPresetRes.statusCode).toBe(200);
+    expect(favPresetRes.json().isFavorite).toBe(true);
+
+    // Verify favorite ordering: all favorites strictly precede non-favorites
+    const orderedRes = await app.inject({
+      method: 'GET',
+      url: '/api/workouts',
+      headers: { cookie: cookieHeader },
+    });
+    const orderedWorkouts = orderedRes.json() as Array<{ id: string; isFavorite: boolean }>;
+    const firstNonFavIdx = orderedWorkouts.findIndex((w) => !w.isFavorite);
+    expect(firstNonFavIdx).toBeGreaterThan(0);
+    for (let i = firstNonFavIdx; i < orderedWorkouts.length; i++) {
+      expect(orderedWorkouts[i]!.isFavorite).toBe(false);
+    }
+    expect(
+      orderedWorkouts.slice(0, firstNonFavIdx).some((w) => w.id === presetWorkout.id),
+    ).toBe(true);
+
+    // Preset protection: editing title/description/blocks returns 403 with clear German message
+    const blockedPresetEdit = await app.inject({
+      method: 'PATCH',
+      url: `/api/workouts/${presetWorkout.id}`,
+      headers,
+      payload: { title: 'Überschrieben' },
+    });
+    expect(blockedPresetEdit.statusCode).toBe(403);
+    expect(blockedPresetEdit.json().error).toBe(
+      'Standard-Workouts können nicht direkt überschrieben werden — bitte duplizieren.',
+    );
+
+    // Preset protection: deleting preset returns 403
+    const blockedPresetDelete = await app.inject({
+      method: 'DELETE',
+      url: `/api/workouts/${presetWorkout.id}`,
+      headers,
+      payload: {},
+    });
+    expect(blockedPresetDelete.statusCode).toBe(403);
+
+    // Duplicate preset into a custom editable workout
+    const dupRes = await app.inject({
+      method: 'POST',
+      url: `/api/workouts/${presetWorkout.id}/duplicate`,
+      headers,
+      payload: {},
+    });
+    expect(dupRes.statusCode).toBe(201);
+    const duplicated = dupRes.json();
+    expect(duplicated.id).toMatch(/^wk-custom-/);
+    expect(duplicated.id).not.toBe(presetWorkout.id);
+    expect(duplicated.title).toBe(`${presetWorkout.title} (Kopie)`.slice(0, 90));
+    expect(duplicated.isPreset).toBe(false);
+    expect(duplicated.isFavorite).toBe(false);
+    expect(duplicated.blocks).toHaveLength(presetWorkout.blocks.length);
+    expect(duplicated.blocks[0].exercises.length).toBe(presetWorkout.blocks[0].exercises.length);
+
+    // Delete custom workouts cleanly
+    const delCreated = await app.inject({
+      method: 'DELETE',
+      url: `/api/workouts/${created.id}`,
+      headers,
+      payload: {},
+    });
+    expect(delCreated.statusCode).toBe(200);
+    expect(delCreated.json()).toEqual({ deleted: true, id: created.id });
+
+    const delMissing = await app.inject({
+      method: 'DELETE',
+      url: `/api/workouts/${created.id}`,
+      headers,
+      payload: {},
+    });
+    expect(delMissing.statusCode).toBe(404);
+  });
+
+  it('supports workout logs CRUD, offline-outbox idempotency, graceful deleted workoutId, RPE/notes PATCH, and /api/bootstrap recentLogs', async () => {
+    const app = await createTestApp();
+    const cookieHeader = await loginAndGetCookie(app);
+    const headers = {
+      cookie: cookieHeader,
+      origin: 'https://bellflow.example.com',
+      'content-type': 'application/json',
+    };
+
+    const bootBefore = await app.inject({
+      method: 'GET',
+      url: '/api/bootstrap',
+      headers: { cookie: cookieHeader },
+    });
+    expect(bootBefore.statusCode).toBe(200);
+    const bootBeforeData = bootBefore.json();
+    expect(bootBeforeData.recentLogs).toEqual([]);
+    const presetWorkoutId = bootBeforeData.workouts[0].id as string;
+
+    // Reject unknown participant profileId
+    const badParticipantLog = await app.inject({
+      method: 'POST',
+      url: '/api/logs',
+      headers,
+      payload: {
+        title: 'Ungültiger Teilnehmer',
+        mode: 'solo',
+        startedAt: 1_700_000_000_000,
+        finishedAt: 1_700_001_200_000,
+        durationSec: 1200,
+        participants: [{ profileId: 'profile-nonexistent', weights: {} }],
+      },
+    });
+    expect(badParticipantLog.statusCode).toBe(400);
+
+    // Create workout log with explicit client-generated id (for offline outbox sync)
+    const clientLogId = 'log-offline-sync-0001';
+    const logPayload = {
+      id: clientLogId,
+      workoutId: presetWorkoutId,
+      title: 'Ganzkörper-Klassiker',
+      mode: 'partner',
+      startedAt: 1_700_000_000_000,
+      finishedAt: 1_700_001_500_000,
+      durationSec: 1500,
+      summary: {
+        exerciseIds: ['ex-kb-swing', 'ex-goblet-squat'],
+        primaryMuscles: ['glutes', 'quads'],
+        blockCount: 2,
+        totalRounds: 6,
+        partnerStyle: 'simultaneous',
+      },
+      notes: 'Starkes Tempo heute',
+      participants: [
+        {
+          profileId: 'profile-a',
+          weights: {
+            'ex-kb-swing': { kg: 16, isDoubleKb: false },
+            'ex-goblet-squat': { kg: 12, isDoubleKb: false },
+          },
+          perceivedEffort: 4,
+        },
+        {
+          profileId: 'profile-b',
+          weights: {
+            'ex-kb-swing': { kg: 12, isDoubleKb: false },
+          },
+          perceivedEffort: null,
+        },
+      ],
+    };
+
+    const createLogRes = await app.inject({
+      method: 'POST',
+      url: '/api/logs',
+      headers,
+      payload: logPayload,
+    });
+    expect(createLogRes.statusCode).toBe(201);
+    const createdLog = createLogRes.json();
+    expect(createdLog.id).toBe(clientLogId);
+    expect(createdLog.workoutId).toBe(presetWorkoutId);
+    expect(createdLog.participants).toHaveLength(2);
+    expect(createdLog.participants[0].displayName).toBeTruthy();
+    expect(createdLog.participants[0].weights['ex-kb-swing']).toEqual({
+      kg: 16,
+      isDoubleKb: false,
+    });
+
+    // Idempotent duplicate POST with same id returns 200 with existing log (no error, no duplicate)
+    const duplicatePostRes = await app.inject({
+      method: 'POST',
+      url: '/api/logs',
+      headers,
+      payload: {
+        ...logPayload,
+        notes: 'Duplicate retry payload should not overwrite',
+      },
+    });
+    expect(duplicatePostRes.statusCode).toBe(200);
+    expect(duplicatePostRes.json().id).toBe(clientLogId);
+    expect(duplicatePostRes.json().notes).toBe('Starkes Tempo heute');
+
+    // Offline resilience: non-existent workoutId is stored as null instead of failing FK
+    const orphanLogRes = await app.inject({
+      method: 'POST',
+      url: '/api/logs',
+      headers,
+      payload: {
+        workoutId: 'wk-deleted-while-offline',
+        title: 'Gelöschtes Custom Workout',
+        mode: 'solo',
+        startedAt: 1_700_002_000_000,
+        finishedAt: 1_700_003_000_000,
+        durationSec: 1000,
+        participants: [
+          {
+            profileId: 'profile-a',
+            weights: { 'ex-kb-swing': { kg: 20, isDoubleKb: false } },
+            perceivedEffort: 5,
+          },
+        ],
+      },
+    });
+    expect(orphanLogRes.statusCode).toBe(201);
+    const orphanLog = orphanLogRes.json();
+    expect(orphanLog.workoutId).toBeNull();
+
+    // PATCH RPE & notes (preserving existing weights when weights is omitted)
+    const patchLogRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/logs/${clientLogId}`,
+      headers,
+      payload: {
+        notes: 'Sehr gutes Gefühl nach dem Cooldown',
+        participants: [
+          {
+            profileId: 'profile-b',
+            perceivedEffort: 3,
+          },
+        ],
+      },
+    });
+    expect(patchLogRes.statusCode).toBe(200);
+    const patchedLog = patchLogRes.json();
+    expect(patchedLog.notes).toBe('Sehr gutes Gefühl nach dem Cooldown');
+    const profB = patchedLog.participants.find(
+      (p: { profileId: string }) => p.profileId === 'profile-b',
+    );
+    expect(profB.perceivedEffort).toBe(3);
+    expect(profB.weights['ex-kb-swing']).toEqual({ kg: 12, isDoubleKb: false });
+
+    // GET /api/logs ordered by finishedAt DESC and respects ?limit=
+    const getLogsRes = await app.inject({
+      method: 'GET',
+      url: '/api/logs?limit=1',
+      headers: { cookie: cookieHeader },
+    });
+    expect(getLogsRes.statusCode).toBe(200);
+    expect(getLogsRes.json()).toHaveLength(1);
+    expect(getLogsRes.json()[0].id).toBe(orphanLog.id);
+
+    const getAllLogsRes = await app.inject({
+      method: 'GET',
+      url: '/api/logs',
+      headers: { cookie: cookieHeader },
+    });
+    expect(getAllLogsRes.statusCode).toBe(200);
+    expect(getAllLogsRes.json().map((l: { id: string }) => l.id)).toEqual([
+      orphanLog.id,
+      clientLogId,
+    ]);
+
+    // /api/bootstrap includes recentLogs
+    const bootAfter = await app.inject({
+      method: 'GET',
+      url: '/api/bootstrap',
+      headers: { cookie: cookieHeader },
+    });
+    expect(bootAfter.statusCode).toBe(200);
+    expect(bootAfter.json().recentLogs).toHaveLength(2);
+    expect(bootAfter.json().recentLogs[0].id).toBe(orphanLog.id);
+
+    // DELETE log
+    const delLogRes = await app.inject({
+      method: 'DELETE',
+      url: `/api/logs/${clientLogId}`,
+      headers,
+      payload: {},
+    });
+    expect(delLogRes.statusCode).toBe(200);
+    expect(delLogRes.json()).toEqual({ deleted: true, id: clientLogId });
+
+    const delLogMissing = await app.inject({
+      method: 'DELETE',
+      url: `/api/logs/${clientLogId}`,
+      headers,
+      payload: {},
+    });
+    expect(delLogMissing.statusCode).toBe(404);
+  });
+});

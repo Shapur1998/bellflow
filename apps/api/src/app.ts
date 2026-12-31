@@ -9,6 +9,8 @@ import { registerSecurityPlugins } from './plugins/security.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerBootstrapRoutes } from './routes/bootstrap.js';
 import { registerExerciseRoutes } from './routes/exercises.js';
+import { registerLogRoutes } from './routes/logs.js';
+import { registerWorkoutRoutes } from './routes/workouts.js';
 
 export interface BuiltApp {
   app: FastifyInstance;
@@ -53,6 +55,8 @@ export async function buildApp(configOverrides: Partial<AppConfig> = {}): Promis
   await registerAuthRoutes(app, dbHandle.db, config);
   await registerBootstrapRoutes(app, dbHandle.db);
   await registerExerciseRoutes(app, dbHandle.db);
+  await registerWorkoutRoutes(app, dbHandle.db);
+  await registerLogRoutes(app, dbHandle.db);
 
   // Serve built SPA static assets when available
   if (config.staticDir && fs.existsSync(config.staticDir)) {

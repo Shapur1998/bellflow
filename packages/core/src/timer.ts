@@ -49,6 +49,8 @@ export interface TimelineSegment {
   targetReps: string | null;
   nextExercise: TimelineExercise | null;
   nextLabel: string | null;
+  activePartnerIndex: 0 | 1 | null;
+  activePartnerName: string | null;
 }
 
 export interface WorkoutTimeline {
@@ -82,9 +84,21 @@ export interface TimerTransitionEvents {
   countdownTick: 3 | 2 | 1 | null;
 }
 
+export interface PartnerYgigParticipant {
+  id: string;
+  name: string;
+}
+
+export interface PartnerYgigConfig {
+  enabled: boolean;
+  partners: PartnerYgigParticipant[];
+  handoffSec?: number;
+}
+
 export interface CreateTimelineOptions {
   prepSec?: number;
   blockTransitionSec?: number;
+  partnerYgig?: PartnerYgigConfig;
 }
 
 function workKindForBlock(blockType: BlockType, exercise: TimelineExercise | null): TimerPhaseKind {
@@ -132,6 +146,11 @@ export function createWorkoutTimeline(
 ): WorkoutTimeline {
   const prepSec = Math.max(0, options.prepSec ?? 5);
   const blockTransitionSec = Math.max(0, options.blockTransitionSec ?? 15);
+  const ygigEnabled = Boolean(
+    options.partnerYgig?.enabled && options.partnerYgig.partners.length >= 2,
+  );
+  const ygigPartner0 = ygigEnabled ? options.partnerYgig!.partners[0]! : null;
+  const ygigPartner1 = ygigEnabled ? options.partnerYgig!.partners[1]! : null;
   const validBlocks = blocks.filter((b) => {
     const effectiveWork = b.blockType === 'emom' ? (b.workSec > 0 ? b.workSec : 60) : b.workSec;
     return b.rounds > 0 && effectiveWork > 0;
@@ -160,6 +179,9 @@ export function createWorkoutTimeline(
       side: TimerSide;
       exercise: TimelineExercise | null;
       isBlockTransition?: boolean;
+      labelOverride?: string;
+      activePartnerIndex?: 0 | 1 | null;
+      activePartnerName?: string | null;
     },
   ) => {
     if (durationSec <= 0) return;
@@ -168,7 +190,9 @@ export function createWorkoutTimeline(
 
     rawSegments.push({
       kind,
-      label: labelForKind(kind, meta.side, meta.blockType, Boolean(meta.isBlockTransition)),
+      label:
+        meta.labelOverride ??
+        labelForKind(kind, meta.side, meta.blockType, Boolean(meta.isBlockTransition)),
       startMs: cursorMs,
       endMs: cursorMs + durationMs,
       durationMs,
@@ -183,6 +207,8 @@ export function createWorkoutTimeline(
       side: meta.side,
       exercise: meta.exercise,
       targetReps: meta.exercise?.targetReps ?? null,
+      activePartnerIndex: meta.activePartnerIndex ?? null,
+      activePartnerName: meta.activePartnerName ?? null,
     });
     cursorMs += durationMs;
   };
@@ -208,6 +234,15 @@ export function createWorkoutTimeline(
     const exercises: (TimelineExercise | null)[] =
       block.exercises.length > 0 ? block.exercises : [null];
     const exercisesPerRound = exercises.length;
+    const allStretchOrYoga =
+      block.exercises.length > 0 &&
+      block.exercises.every((ex) => ex.category === 'stretching' || ex.category === 'yoga');
+    const isBlockYgig =
+      ygigEnabled &&
+      ygigPartner0 !== null &&
+      ygigPartner1 !== null &&
+      block.blockType !== 'hold' &&
+      !allStretchOrYoga;
 
     if (bIdx > 0 && blockTransitionSec > 0) {
       pushSegment('round_rest', blockTransitionSec, {
@@ -239,28 +274,52 @@ export function createWorkoutTimeline(
               : 'right'
             : null;
 
+        const partnerTurns: Array<{ index: 0 | 1 | null; name: string | null }> = isBlockYgig
+          ? [
+              { index: 0, name: ygigPartner0!.name },
+              { index: 1, name: ygigPartner1!.name },
+            ]
+          : [{ index: null, name: null }];
+
         if (block.blockType === 'emom') {
           const emomDuration = block.workSec > 0 ? block.workSec : 60;
-          if (isSequentialUnilateral) {
-            const safeSwitch =
-              block.switchSec > 0 && emomDuration >= block.switchSec + 4 ? block.switchSec : 0;
-            const workBudget = emomDuration - safeSwitch;
-            const leftSec = Math.floor(workBudget / 2);
-            const rightSec = workBudget - leftSec;
+          for (const turn of partnerTurns) {
+            if (isSequentialUnilateral) {
+              const safeSwitch =
+                block.switchSec > 0 && emomDuration >= block.switchSec + 4 ? block.switchSec : 0;
+              const workBudget = emomDuration - safeSwitch;
+              const leftSec = Math.floor(workBudget / 2);
+              const rightSec = workBudget - leftSec;
 
-            pushSegment(activeKind, leftSec, {
-              blockIndex: bIdx,
-              blockTitle: block.title,
-              blockType: block.blockType,
-              round,
-              totalRounds: block.rounds,
-              exerciseIndexInRound: eIdx,
-              exercisesPerRound,
-              side: 'left',
-              exercise,
-            });
-            if (safeSwitch > 0) {
-              pushSegment('switch', safeSwitch, {
+              pushSegment(activeKind, leftSec, {
+                blockIndex: bIdx,
+                blockTitle: block.title,
+                blockType: block.blockType,
+                round,
+                totalRounds: block.rounds,
+                exerciseIndexInRound: eIdx,
+                exercisesPerRound,
+                side: 'left',
+                exercise,
+                activePartnerIndex: turn.index,
+                activePartnerName: turn.name,
+              });
+              if (safeSwitch > 0) {
+                pushSegment('switch', safeSwitch, {
+                  blockIndex: bIdx,
+                  blockTitle: block.title,
+                  blockType: block.blockType,
+                  round,
+                  totalRounds: block.rounds,
+                  exerciseIndexInRound: eIdx,
+                  exercisesPerRound,
+                  side: 'right',
+                  exercise,
+                  activePartnerIndex: turn.index,
+                  activePartnerName: turn.name,
+                });
+              }
+              pushSegment(activeKind, rightSec, {
                 blockIndex: bIdx,
                 blockTitle: block.title,
                 blockType: block.blockType,
@@ -270,31 +329,24 @@ export function createWorkoutTimeline(
                 exercisesPerRound,
                 side: 'right',
                 exercise,
+                activePartnerIndex: turn.index,
+                activePartnerName: turn.name,
+              });
+            } else {
+              pushSegment(activeKind, emomDuration, {
+                blockIndex: bIdx,
+                blockTitle: block.title,
+                blockType: block.blockType,
+                round,
+                totalRounds: block.rounds,
+                exerciseIndexInRound: eIdx,
+                exercisesPerRound,
+                side: alternateSide,
+                exercise,
+                activePartnerIndex: turn.index,
+                activePartnerName: turn.name,
               });
             }
-            pushSegment(activeKind, rightSec, {
-              blockIndex: bIdx,
-              blockTitle: block.title,
-              blockType: block.blockType,
-              round,
-              totalRounds: block.rounds,
-              exerciseIndexInRound: eIdx,
-              exercisesPerRound,
-              side: 'right',
-              exercise,
-            });
-          } else {
-            pushSegment(activeKind, emomDuration, {
-              blockIndex: bIdx,
-              blockTitle: block.title,
-              blockType: block.blockType,
-              round,
-              totalRounds: block.rounds,
-              exerciseIndexInRound: eIdx,
-              exercisesPerRound,
-              side: alternateSide,
-              exercise,
-            });
           }
 
           if (isLastExerciseInRound && !isLastRound && block.roundRestSec > 0) {
@@ -313,20 +365,60 @@ export function createWorkoutTimeline(
           continue;
         }
 
-        if (isSequentialUnilateral) {
-          pushSegment(activeKind, block.workSec, {
-            blockIndex: bIdx,
-            blockTitle: block.title,
-            blockType: block.blockType,
-            round,
-            totalRounds: block.rounds,
-            exerciseIndexInRound: eIdx,
-            exercisesPerRound,
-            side: 'left',
-            exercise,
-          });
-          if (block.switchSec > 0) {
-            pushSegment('switch', block.switchSec, {
+        const handoffSec = Math.max(
+          0,
+          options.partnerYgig?.handoffSec ?? (block.restSec > 0 ? block.restSec : 10),
+        );
+
+        for (let turnIdx = 0; turnIdx < partnerTurns.length; turnIdx++) {
+          const turn = partnerTurns[turnIdx]!;
+          if (turnIdx > 0 && isBlockYgig && handoffSec > 0) {
+            pushSegment('rest', handoffSec, {
+              blockIndex: bIdx,
+              blockTitle: block.title,
+              blockType: block.blockType,
+              round,
+              totalRounds: block.rounds,
+              exerciseIndexInRound: eIdx,
+              exercisesPerRound,
+              side: null,
+              exercise,
+              labelOverride: 'Partner-Wechsel',
+              activePartnerIndex: turn.index,
+              activePartnerName: turn.name,
+            });
+          }
+
+          if (isSequentialUnilateral) {
+            pushSegment(activeKind, block.workSec, {
+              blockIndex: bIdx,
+              blockTitle: block.title,
+              blockType: block.blockType,
+              round,
+              totalRounds: block.rounds,
+              exerciseIndexInRound: eIdx,
+              exercisesPerRound,
+              side: 'left',
+              exercise,
+              activePartnerIndex: turn.index,
+              activePartnerName: turn.name,
+            });
+            if (block.switchSec > 0) {
+              pushSegment('switch', block.switchSec, {
+                blockIndex: bIdx,
+                blockTitle: block.title,
+                blockType: block.blockType,
+                round,
+                totalRounds: block.rounds,
+                exerciseIndexInRound: eIdx,
+                exercisesPerRound,
+                side: 'right',
+                exercise,
+                activePartnerIndex: turn.index,
+                activePartnerName: turn.name,
+              });
+            }
+            pushSegment(activeKind, block.workSec, {
               blockIndex: bIdx,
               blockTitle: block.title,
               blockType: block.blockType,
@@ -336,31 +428,24 @@ export function createWorkoutTimeline(
               exercisesPerRound,
               side: 'right',
               exercise,
+              activePartnerIndex: turn.index,
+              activePartnerName: turn.name,
+            });
+          } else {
+            pushSegment(activeKind, block.workSec, {
+              blockIndex: bIdx,
+              blockTitle: block.title,
+              blockType: block.blockType,
+              round,
+              totalRounds: block.rounds,
+              exerciseIndexInRound: eIdx,
+              exercisesPerRound,
+              side: alternateSide,
+              exercise,
+              activePartnerIndex: turn.index,
+              activePartnerName: turn.name,
             });
           }
-          pushSegment(activeKind, block.workSec, {
-            blockIndex: bIdx,
-            blockTitle: block.title,
-            blockType: block.blockType,
-            round,
-            totalRounds: block.rounds,
-            exerciseIndexInRound: eIdx,
-            exercisesPerRound,
-            side: 'right',
-            exercise,
-          });
-        } else {
-          pushSegment(activeKind, block.workSec, {
-            blockIndex: bIdx,
-            blockTitle: block.title,
-            blockType: block.blockType,
-            round,
-            totalRounds: block.rounds,
-            exerciseIndexInRound: eIdx,
-            exercisesPerRound,
-            side: alternateSide,
-            exercise,
-          });
         }
 
         if (!isLastExerciseInRound && block.restSec > 0) {
@@ -406,7 +491,7 @@ export function createWorkoutTimeline(
     }
 
     const nextExercise = nextActive?.exercise ?? null;
-    const nextLabel = nextActive
+    const baseNextLabel = nextActive
       ? nextExercise
         ? nextActive.side === 'right'
           ? `${nextExercise.nameDe} (Rechts)`
@@ -415,6 +500,11 @@ export function createWorkoutTimeline(
             : nextExercise.nameDe
         : `${nextActive.blockTitle} · Runde ${nextActive.round}/${nextActive.totalRounds}`
       : 'Geschafft';
+
+    const nextLabel =
+      nextActive && nextActive.activePartnerName
+        ? `${baseNextLabel} · ${nextActive.activePartnerName}`
+        : baseNextLabel;
 
     return {
       ...seg,

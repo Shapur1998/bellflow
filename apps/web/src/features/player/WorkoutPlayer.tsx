@@ -6,24 +6,32 @@ import {
   detectTimerEvents,
   formatClockMs,
   formatWeightLabel,
+  generateMatchedCooldown,
   getTimerSnapshotAt,
   jumpToSegmentState,
   pauseTimerState,
   resetTimerState,
   startTimerState,
   type AudioMode,
+  type CreateWorkoutLogInput,
   type ExerciseDto,
   type ExerciseWeightDto,
+  type LoggedWeightEntry,
+  type MatchedCooldownResult,
+  type PartnerStyle,
   type ProfileDto,
   type TimelineBlockInput,
   type TimerClockState,
   type TimerPhaseKind,
   type TimerSnapshot,
+  type UpdateWorkoutLogInput,
+  type WorkoutLogParticipantInput,
 } from '@bellflow/core';
 import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  CloudOff,
   Dumbbell,
   MessageSquare,
   Minus,
@@ -35,6 +43,8 @@ import {
   SkipForward,
   Sparkles,
   SunMedium,
+  Trash2,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -47,10 +57,13 @@ export type ActiveAudience =
   | { mode: 'solo'; profileId: string }
   | { mode: 'partner' };
 
-interface WorkoutPlayerProps {
+export interface WorkoutPlayerProps {
+  workoutId?: string | null;
   title: string;
   blocks: TimelineBlockInput[];
   audience: ActiveAudience;
+  partnerStyle: PartnerStyle;
+  onPartnerStyleChange?: (next: PartnerStyle) => void;
   profiles: ProfileDto[];
   weights: ExerciseWeightDto[];
   audioMode: AudioMode;
@@ -61,9 +74,33 @@ interface WorkoutPlayerProps {
     defaultWeightKg: number | null,
     isDoubleKb: boolean,
   ) => Promise<void>;
-  onStartCooldownStretch?: () => void;
+  onSaveLog: (input: CreateWorkoutLogInput) => Promise<{ savedOnline: boolean }>;
+  onUpdateLog: (logId: string, patch: UpdateWorkoutLogInput) => Promise<void>;
+  onDeleteLog: (logId: string) => Promise<void>;
+  onStartMatchedCooldown?: (cooldown: MatchedCooldownResult) => void;
   onExit: () => void;
   allExercises: ExerciseDto[];
+}
+
+type LogSaveState = 'idle' | 'saving' | 'saved_online' | 'saved_offline' | 'discarded' | 'error';
+
+const RPE_OPTIONS = [
+  { value: 1, label: 'Locker' },
+  { value: 2, label: 'Leicht' },
+  { value: 3, label: 'Mittel' },
+  { value: 4, label: 'Hart' },
+  { value: 5, label: 'Max' },
+] as const;
+
+function createClientUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const part = () =>
+    Math.floor((1 + Math.random()) * 0x10000)
+      .toString(16)
+      .slice(1);
+  return `${part()}${part()}-${part()}-4${part().slice(1)}-a${part().slice(1)}-${part()}${part()}${part()}`;
 }
 
 interface PhaseVisuals {
@@ -117,22 +154,52 @@ function getPhaseVisuals(kind: TimerPhaseKind | 'finished'): PhaseVisuals {
 }
 
 export function WorkoutPlayer({
+  workoutId = null,
   title,
   blocks,
   audience,
+  partnerStyle,
+  onPartnerStyleChange,
   profiles,
   weights,
   audioMode,
   onAudioModeChange,
   onUpdateWeight,
-  onStartCooldownStretch,
+  onSaveLog,
+  onUpdateLog,
+  onDeleteLog,
+  onStartMatchedCooldown,
   onExit,
+  allExercises,
 }: WorkoutPlayerProps) {
   const rawUid = useId();
   const ringGradId = `bf-ring-${rawUid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+  const activeProfiles = useMemo(() => {
+    if (audience.mode === 'partner') return profiles;
+    const found = profiles.find((p) => p.id === audience.profileId);
+    return found ? [found] : profiles.slice(0, 1);
+  }, [audience, profiles]);
+
+  const isYgigActive =
+    audience.mode === 'partner' && partnerStyle === 'ygig' && activeProfiles.length >= 2;
+
+  const ygigPartners = useMemo(
+    () =>
+      isYgigActive
+        ? activeProfiles.slice(0, 2).map((p) => ({ id: p.id, name: p.displayName }))
+        : null,
+    [isYgigActive, activeProfiles],
+  );
+
   const timeline = useMemo(
-    () => createWorkoutTimeline(blocks, { prepSec: 5, blockTransitionSec: 12 }),
-    [blocks],
+    () =>
+      createWorkoutTimeline(blocks, {
+        prepSec: 5,
+        blockTransitionSec: 12,
+        partnerYgig: ygigPartners ? { enabled: true, partners: ygigPartners } : undefined,
+      }),
+    [blocks, ygigPartners],
   );
 
   const [clockState, setClockState] = useState<TimerClockState>(() => createTimerState());
@@ -145,8 +212,27 @@ export function WorkoutPlayer({
     exerciseName: string;
   } | null>(null);
 
+  // Auto-log & Completion feedback state
+  const [logState, setLogState] = useState<LogSaveState>('idle');
+  const [rpeByProfile, setRpeByProfile] = useState<Record<string, number | null>>({});
+  const [sessionNotes, setSessionNotes] = useState('');
+  const [notesSavedHint, setNotesSavedHint] = useState(false);
+  const [isDiscarding, setIsDiscarding] = useState(false);
+
   const prevSnapshotRef = useRef<TimerSnapshot | null>(null);
   const lastAnnouncedSegRef = useRef<number>(-1);
+  const sessionStartedAtRef = useRef<number | null>(null);
+  const sessionLogIdRef = useRef<string>(createClientUuid());
+  const savedForLogIdRef = useRef<string | null>(null);
+  const lastSavedNotesRef = useRef<string>('');
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const snapshot = useMemo(
     () => getTimerSnapshotAt(clockState, timeline, nowMs),
@@ -159,14 +245,27 @@ export function WorkoutPlayer({
     effectiveStatus === 'paused',
   );
 
-  // Reset cleanly when timeline changes (e.g., attaching +5 min stretch)
+  const resetSessionTracking = useCallback(() => {
+    sessionLogIdRef.current = createClientUuid();
+    sessionStartedAtRef.current = null;
+    savedForLogIdRef.current = null;
+    lastSavedNotesRef.current = '';
+    setLogState('idle');
+    setRpeByProfile({});
+    setSessionNotes('');
+    setNotesSavedHint(false);
+    setIsDiscarding(false);
+  }, []);
+
+  // Reset cleanly when timeline changes (e.g., attaching matched cooldown or flipping YGIG)
   useEffect(() => {
     audioEngine.cancelSpeech();
     setClockState(resetTimerState());
     setNowMs(performance.now());
     prevSnapshotRef.current = null;
     lastAnnouncedSegRef.current = -1;
-  }, [timeline]);
+    resetSessionTracking();
+  }, [timeline, resetSessionTracking]);
 
   // Cancel any active speech synthesis when leaving the player
   useEffect(() => {
@@ -178,22 +277,28 @@ export function WorkoutPlayer({
   const startTimer = useCallback(() => {
     audioEngine.unlock();
     const now = performance.now();
-    setClockState((prev) => {
-      const wasFinished =
-        prev.status === 'finished' ||
-        getTimerSnapshotAt(prev, timeline, now).status === 'finished';
-      if (wasFinished) {
-        prevSnapshotRef.current = null;
-        lastAnnouncedSegRef.current = -1;
-      }
-      return startTimerState(
-        wasFinished ? { status: 'finished', accumulatedMs: timeline.totalDurationMs, startedAtMs: null } : prev,
+    const wasFinished =
+      clockState.status === 'finished' ||
+      getTimerSnapshotAt(clockState, timeline, now).status === 'finished';
+    if (wasFinished) {
+      prevSnapshotRef.current = null;
+      lastAnnouncedSegRef.current = -1;
+      resetSessionTracking();
+      sessionStartedAtRef.current = Date.now();
+    } else if (sessionStartedAtRef.current === null) {
+      sessionStartedAtRef.current = Date.now();
+    }
+    setClockState((prev) =>
+      startTimerState(
+        wasFinished
+          ? { status: 'finished', accumulatedMs: timeline.totalDurationMs, startedAtMs: null }
+          : prev,
         timeline,
         now,
-      );
-    });
+      ),
+    );
     setNowMs(now);
-  }, [timeline]);
+  }, [clockState, timeline, resetSessionTracking]);
 
   const pauseTimer = useCallback(() => {
     const now = performance.now();
@@ -207,9 +312,10 @@ export function WorkoutPlayer({
     audioEngine.cancelSpeech();
     prevSnapshotRef.current = null;
     lastAnnouncedSegRef.current = -1;
+    resetSessionTracking();
     setClockState(resetTimerState());
     setNowMs(now);
-  }, []);
+  }, [resetSessionTracking]);
 
   const togglePlayPause = useCallback(() => {
     if (effectiveStatus === 'running') {
@@ -302,13 +408,23 @@ export function WorkoutPlayer({
       } else if (seg.kind === 'work' || seg.kind === 'stretch') {
         const sideSuffix =
           seg.side === 'left' ? ', links' : seg.side === 'right' ? ', rechts' : '';
-        voiceLine = seg.exercise ? `${seg.exercise.nameDe}${sideSuffix}` : seg.label;
+        if (seg.activePartnerName && seg.exercise) {
+          voiceLine = `${seg.activePartnerName} ist dran: ${seg.exercise.nameDe}${sideSuffix}`;
+        } else if (seg.activePartnerName) {
+          voiceLine = `${seg.activePartnerName} ist dran: ${seg.label}`;
+        } else {
+          voiceLine = seg.exercise ? `${seg.exercise.nameDe}${sideSuffix}` : seg.label;
+        }
       } else if (seg.kind === 'rest' || seg.kind === 'round_rest') {
-        const prefix = seg.label === 'Block-Wechsel' ? 'Block-Wechsel' : 'Pause';
-        voiceLine =
-          seg.nextLabel && seg.nextLabel !== 'Geschafft'
-            ? `${prefix}. Als Nächstes: ${seg.nextLabel}`
-            : prefix;
+        if (seg.label === 'Partner-Wechsel' && seg.activePartnerName) {
+          voiceLine = `Partner-Wechsel. Gleich dran: ${seg.activePartnerName}`;
+        } else {
+          const prefix = seg.label === 'Block-Wechsel' ? 'Block-Wechsel' : 'Pause';
+          voiceLine =
+            seg.nextLabel && seg.nextLabel !== 'Geschafft'
+              ? `${prefix}. Als Nächstes: ${seg.nextLabel}`
+              : prefix;
+        }
       } else if (seg.kind === 'prep') {
         voiceLine =
           seg.nextLabel && seg.nextLabel !== 'Geschafft'
@@ -346,12 +462,6 @@ export function WorkoutPlayer({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editingWeight, effectiveStatus, togglePlayPause, jumpToSegment, snapshot.segmentIndex]);
 
-  const activeProfiles = useMemo(() => {
-    if (audience.mode === 'partner') return profiles;
-    const found = profiles.find((p) => p.id === audience.profileId);
-    return found ? [found] : profiles.slice(0, 1);
-  }, [audience, profiles]);
-
   const getWeight = useCallback(
     (profileId: string, exerciseId: string) => {
       const entry = weights.find((w) => w.profileId === profileId && w.exerciseId === exerciseId);
@@ -361,6 +471,194 @@ export function WorkoutPlayer({
       };
     },
     [weights],
+  );
+
+  // Session summary metadata (exercise IDs, primary muscles, total rounds) for auto-logging
+  const sessionSummary = useMemo(() => {
+    const exerciseIdSet = new Set<string>();
+    const muscleSet = new Set<string>();
+    let totalRounds = 0;
+
+    for (const blk of blocks) {
+      totalRounds += Math.max(0, Math.round(blk.rounds));
+      for (const ex of blk.exercises) {
+        exerciseIdSet.add(ex.id);
+        for (const m of ex.primaryMuscles) {
+          muscleSet.add(m);
+        }
+      }
+    }
+
+    return {
+      exerciseIds: Array.from(exerciseIdSet).slice(0, 60),
+      primaryMuscles: Array.from(muscleSet).slice(0, 20),
+      totalRounds: Math.min(200, totalRounds),
+    };
+  }, [blocks]);
+
+  const buildParticipantsPayload = useCallback(
+    (
+      effortMap: Record<string, number | null>,
+      weightOverride?: {
+        profileId: string;
+        exerciseId: string;
+        kg: number | null;
+        isDoubleKb: boolean;
+      },
+    ): WorkoutLogParticipantInput[] => {
+      return activeProfiles.slice(0, 4).map((prof) => {
+        const weightsMap: Record<string, LoggedWeightEntry> = {};
+        for (const exId of sessionSummary.exerciseIds) {
+          if (
+            weightOverride &&
+            weightOverride.profileId === prof.id &&
+            weightOverride.exerciseId === exId
+          ) {
+            weightsMap[exId] = {
+              kg:
+                weightOverride.kg !== null && weightOverride.kg >= 2 && weightOverride.kg <= 64
+                  ? weightOverride.kg
+                  : null,
+              isDoubleKb: weightOverride.isDoubleKb,
+            };
+          } else {
+            const w = getWeight(prof.id, exId);
+            weightsMap[exId] = {
+              kg: w.kg !== null && w.kg >= 2 && w.kg <= 64 ? w.kg : null,
+              isDoubleKb: w.isDoubleKb,
+            };
+          }
+        }
+        return {
+          profileId: prof.id,
+          weights: weightsMap,
+          perceivedEffort: effortMap[prof.id] ?? null,
+        };
+      });
+    },
+    [activeProfiles, sessionSummary.exerciseIds, getWeight],
+  );
+
+  // Auto-save workout log on transition to 'finished'
+  useEffect(() => {
+    if (effectiveStatus !== 'finished' || logState !== 'idle') return;
+    if (activeProfiles.length === 0) return;
+
+    const logId = sessionLogIdRef.current;
+    if (savedForLogIdRef.current === logId) return;
+    savedForLogIdRef.current = logId;
+
+    const finishedAt = Date.now();
+    const durationSec = Math.max(1, Math.min(86400, Math.round(timeline.totalDurationMs / 1000)));
+    const startedAt = Math.max(
+      0,
+      Math.round(sessionStartedAtRef.current ?? finishedAt - timeline.totalDurationMs),
+    );
+
+    const payload: CreateWorkoutLogInput = {
+      id: logId,
+      workoutId: workoutId ?? null,
+      title: title.trim().slice(0, 120) || 'Training',
+      mode: audience.mode,
+      startedAt,
+      finishedAt,
+      durationSec,
+      summary: {
+        exerciseIds: sessionSummary.exerciseIds,
+        primaryMuscles: sessionSummary.primaryMuscles,
+        blockCount: Math.min(30, blocks.length),
+        totalRounds: sessionSummary.totalRounds,
+        partnerStyle: audience.mode === 'partner' ? partnerStyle : undefined,
+      },
+      notes: '',
+      participants: buildParticipantsPayload({}),
+    };
+
+    setLogState('saving');
+    void onSaveLog(payload)
+      .then((res) => {
+        if (!mountedRef.current || sessionLogIdRef.current !== logId) return;
+        setLogState(res.savedOnline ? 'saved_online' : 'saved_offline');
+      })
+      .catch(() => {
+        if (!mountedRef.current || sessionLogIdRef.current !== logId) return;
+        setLogState('error');
+      });
+  }, [
+    effectiveStatus,
+    logState,
+    activeProfiles.length,
+    timeline.totalDurationMs,
+    workoutId,
+    title,
+    audience.mode,
+    sessionSummary,
+    blocks.length,
+    partnerStyle,
+    buildParticipantsPayload,
+    onSaveLog,
+  ]);
+
+  const canEditSavedLog = logState === 'saved_online' || logState === 'saved_offline';
+
+  const handleSelectRpe = (profileId: string, value: number) => {
+    const nextValue = rpeByProfile[profileId] === value ? null : value;
+    const nextMap = { ...rpeByProfile, [profileId]: nextValue };
+    setRpeByProfile(nextMap);
+
+    if (canEditSavedLog) {
+      void onUpdateLog(sessionLogIdRef.current, {
+        participants: buildParticipantsPayload(nextMap),
+      }).catch(() => {});
+    }
+  };
+
+  const handleSaveNotes = useCallback(() => {
+    if (!canEditSavedLog) return;
+    const trimmed = sessionNotes.trim().slice(0, 400);
+    if (trimmed === lastSavedNotesRef.current) return;
+    lastSavedNotesRef.current = trimmed;
+    const logId = sessionLogIdRef.current;
+    void onUpdateLog(logId, { notes: trimmed })
+      .then(() => {
+        if (!mountedRef.current || sessionLogIdRef.current !== logId) return;
+        setNotesSavedHint(true);
+      })
+      .catch(() => {});
+  }, [canEditSavedLog, sessionNotes, onUpdateLog]);
+
+  const handleDiscardLog = async () => {
+    if (!canEditSavedLog || isDiscarding) return;
+    const logId = sessionLogIdRef.current;
+    setIsDiscarding(true);
+    try {
+      await onDeleteLog(logId);
+      if (mountedRef.current && sessionLogIdRef.current === logId) {
+        setLogState('discarded');
+      }
+    } catch {
+      // Keep current saved state if delete fails
+    } finally {
+      if (mountedRef.current && sessionLogIdRef.current === logId) {
+        setIsDiscarding(false);
+      }
+    }
+  };
+
+  const handleRetrySaveLog = () => {
+    savedForLogIdRef.current = null;
+    setLogState('idle');
+  };
+
+  // Muscle-matched cooldown recommendation
+  const matchedCooldown = useMemo(
+    () => generateMatchedCooldown(blocks, allExercises),
+    [blocks, allExercises],
+  );
+
+  const isAlreadyMatchedCooldown = useMemo(
+    () => blocks.length > 0 && blocks.every((b) => b.id === 'matched-cooldown'),
+    [blocks],
   );
 
   // Unique weighted/kettlebell exercises used in this session (for quick +2/-2 kg bump on completion screen)
@@ -382,14 +680,27 @@ export function WorkoutPlayer({
 
   const bumpWeight = (profileId: string, exerciseId: string, delta: number) => {
     const cur = getWeight(profileId, exerciseId);
+    let nextVal: number;
+    let nextDouble = cur.isDoubleKb;
     if (cur.kg === null) {
       if (delta <= 0) return;
-      void onUpdateWeight(profileId, exerciseId, 4, false).catch(() => {});
-      return;
+      nextVal = 4;
+      nextDouble = false;
+    } else {
+      nextVal = Math.max(4, Math.min(32, cur.kg + delta));
+      if (nextVal === cur.kg) return;
     }
-    const nextVal = Math.max(4, Math.min(32, cur.kg + delta));
-    if (nextVal === cur.kg) return;
-    void onUpdateWeight(profileId, exerciseId, nextVal, cur.isDoubleKb).catch(() => {});
+    void onUpdateWeight(profileId, exerciseId, nextVal, nextDouble).catch(() => {});
+    if (canEditSavedLog) {
+      void onUpdateLog(sessionLogIdRef.current, {
+        participants: buildParticipantsPayload(rpeByProfile, {
+          profileId,
+          exerciseId,
+          kg: nextVal,
+          isDoubleKb: nextDouble,
+        }),
+      }).catch(() => {});
+    }
   };
 
   const currentSeg = snapshot.segment;
@@ -422,6 +733,15 @@ export function WorkoutPlayer({
 
   const isRestLike =
     currentSeg?.kind === 'rest' || currentSeg?.kind === 'round_rest' || currentSeg?.kind === 'prep';
+
+  const showYgigToggle =
+    audience.mode === 'partner' &&
+    activeProfiles.length >= 2 &&
+    effectiveStatus === 'idle' &&
+    Boolean(onPartnerStyleChange);
+
+  const activePartnerIdx = currentSeg?.activePartnerIndex ?? null;
+  const hasActivePartnerTurn = isYgigActive && activePartnerIdx !== null;
 
   const renderTransportControls = (compact = false) => (
     <div className={`flex items-center justify-center ${compact ? 'gap-2.5' : 'gap-3.5 sm:gap-4'}`}>
@@ -484,8 +804,11 @@ export function WorkoutPlayer({
 
   // Completion Screen
   if (effectiveStatus === 'finished') {
+    const showMatchedCooldownCta =
+      Boolean(onStartMatchedCooldown) && Boolean(matchedCooldown) && !isAlreadyMatchedCooldown;
+
     return (
-      <div className="relative min-h-[100dvh] safe-shell flex flex-col items-center justify-center overflow-y-auto">
+      <div className="relative min-h-[100dvh] safe-shell flex flex-col items-center overflow-y-auto">
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 bf-ambient-glow"
@@ -493,25 +816,203 @@ export function WorkoutPlayer({
             background: `radial-gradient(circle at 50% 35%, ${visuals.glow} 0%, transparent 62%)`,
           }}
         />
-        <div className="relative z-10 w-full max-w-xl bf-hero rounded-[2rem] p-6 sm:p-9 text-center">
+        <div className="relative z-10 w-full max-w-xl my-auto bf-hero rounded-[2rem] p-5 sm:p-8 text-center">
           <div
-            className="mx-auto mb-4 h-16 w-16 rounded-2xl flex items-center justify-center text-white"
+            className="mx-auto mb-3.5 h-15 w-15 rounded-2xl flex items-center justify-center text-white"
             style={{
               background: `linear-gradient(135deg, ${visuals.from}, ${visuals.to})`,
             }}
           >
-            <Check size={32} strokeWidth={2.6} />
+            <Check size={30} strokeWidth={2.6} />
           </div>
           <p className="micro-label mb-1">Training abgeschlossen</p>
           <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-wide">{title}</h1>
-          <p className="font-mono-num text-base sm:text-lg text-[var(--text-secondary)] mt-2">
+          <p className="font-mono-num text-sm sm:text-base text-[var(--text-secondary)] mt-1.5">
             Gesamtzeit {formatClockMs(timeline.totalDurationMs)} ·{' '}
             {activeProfiles.map((p) => p.displayName).join(' & ')}
+            {isYgigActive ? ' · YGIG' : ''}
           </p>
+
+          {/* Auto-log status pill + subtle Discard action */}
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            {logState === 'saving' && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-[var(--surface-subtle)] text-[var(--text-secondary)] border border-[var(--hairline)] animate-pulse">
+                Wird im Verlauf gespeichert…
+              </span>
+            )}
+            {logState === 'saved_online' && (
+              <span
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border"
+                style={{
+                  background: 'var(--phase-stretch-soft)',
+                  borderColor: 'var(--phase-stretch-from)',
+                  color: 'var(--phase-stretch-from)',
+                }}
+              >
+                <Check size={13} strokeWidth={2.6} />
+                Im Verlauf gespeichert
+              </span>
+            )}
+            {logState === 'saved_offline' && (
+              <span
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border"
+                style={{
+                  background: 'var(--phase-switch-soft)',
+                  borderColor: 'var(--phase-switch-from)',
+                  color: 'var(--phase-switch-from)',
+                }}
+              >
+                <CloudOff size={13} />
+                Offline vorgemerkt · synchronisiert automatisch
+              </span>
+            )}
+            {logState === 'discarded' && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-[var(--surface-subtle)] text-[var(--text-muted)] border border-[var(--hairline)]">
+                <Trash2 size={12} />
+                Verworfen
+              </span>
+            )}
+            {logState === 'error' && (
+              <>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-[var(--surface-subtle)] text-[var(--text-secondary)] border border-[var(--hairline)]">
+                  Speichern fehlgeschlagen
+                </span>
+                <button
+                  type="button"
+                  onClick={handleRetrySaveLog}
+                  className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-2 cursor-pointer"
+                >
+                  Nochmal versuchen
+                </button>
+              </>
+            )}
+            {canEditSavedLog && (
+              <button
+                type="button"
+                onClick={() => void handleDiscardLog()}
+                disabled={isDiscarding}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition-colors disabled:opacity-40 cursor-pointer"
+              >
+                <Trash2 size={12} />
+                Verwerfen
+              </button>
+            )}
+          </div>
+
+          {/* RPE (1-5) + Optional 1-line Notes (shown unless discarded) */}
+          {logState !== 'discarded' && activeProfiles.length > 0 && (
+            <div className="mt-5 text-left rounded-2xl bg-[var(--surface-subtle)] p-4 space-y-3.5 border border-[var(--hairline)]">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="micro-label">Anstrengung (RPE)</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">1 Locker – 5 Max</span>
+                </div>
+                <div className="space-y-2.5">
+                  {activeProfiles.map((prof) => {
+                    const selectedRpe = rpeByProfile[prof.id] ?? null;
+                    return (
+                      <div key={prof.id} className="space-y-1.5">
+                        {activeProfiles.length > 1 && (
+                          <span className="text-xs font-medium text-[var(--text-secondary)] block">
+                            {prof.displayName}
+                          </span>
+                        )}
+                        <div className="grid grid-cols-5 gap-1.5">
+                          {RPE_OPTIONS.map((opt) => {
+                            const isSelected = selectedRpe === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                disabled={!canEditSavedLog}
+                                onClick={() => handleSelectRpe(prof.id, opt.value)}
+                                aria-pressed={isSelected}
+                                className="py-2 px-1 rounded-xl bf-tactile border flex flex-col items-center justify-center gap-0.5 disabled:opacity-50 cursor-pointer"
+                                style={{
+                                  background: isSelected
+                                    ? 'linear-gradient(135deg, var(--phase-work-from), var(--phase-work-to))'
+                                    : 'var(--card-surface)',
+                                  borderColor: isSelected ? 'transparent' : 'var(--hairline)',
+                                  color: isSelected ? '#FFFFFF' : 'var(--text-primary)',
+                                }}
+                              >
+                                <span className="font-mono-num text-sm font-bold leading-none">
+                                  {opt.value}
+                                </span>
+                                <span
+                                  className="text-[10px] font-medium leading-tight truncate max-w-full"
+                                  style={{
+                                    color: isSelected
+                                      ? 'rgba(255, 255, 255, 0.92)'
+                                      : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {opt.label}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 1-line Session Note */}
+              <div className="pt-2.5 border-t border-[var(--hairline)] space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label htmlFor={`${rawUid}-notes`} className="micro-label">
+                    Notiz
+                  </label>
+                  {notesSavedHint && (
+                    <span
+                      className="text-[11px] font-medium"
+                      style={{ color: 'var(--phase-stretch-from)' }}
+                    >
+                      Gespeichert
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    id={`${rawUid}-notes`}
+                    type="text"
+                    maxLength={400}
+                    value={sessionNotes}
+                    onChange={(e) => {
+                      setSessionNotes(e.target.value);
+                      if (notesSavedHint) setNotesSavedHint(false);
+                    }}
+                    onBlur={handleSaveNotes}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveNotes();
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    placeholder="Kurze Notiz (z. B. 16 kg fühlte sich leicht an)..."
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bf-card text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--phase-stretch-from)]"
+                  />
+                  {sessionNotes.trim() !== lastSavedNotesRef.current && canEditSavedLog && (
+                    <button
+                      type="button"
+                      onClick={handleSaveNotes}
+                      className="h-10 px-3 rounded-xl bf-card bf-tactile text-xs font-semibold shrink-0 cursor-pointer"
+                      style={{ color: 'var(--phase-stretch-from)' }}
+                    >
+                      Speichern
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Quick +2 kg / -2 kg standard weight bump */}
           {sessionKbExercises.length > 0 && (
-            <div className="mt-6 text-left rounded-2xl bg-[var(--surface-subtle)] p-4 space-y-3 border border-[var(--hairline)]">
+            <div className="mt-4 text-left rounded-2xl bg-[var(--surface-subtle)] p-4 space-y-3 border border-[var(--hairline)]">
               <div className="flex items-center justify-between">
                 <span className="micro-label">Standardgewichte anpassen</span>
                 <span className="text-[11px] text-[var(--text-muted)]">Speichert sofort</span>
@@ -567,20 +1068,29 @@ export function WorkoutPlayer({
             </div>
           )}
 
-          <div className="mt-7 space-y-3">
-            {onStartCooldownStretch && (
+          <div className="mt-6 space-y-3">
+            {showMatchedCooldownCta && matchedCooldown && onStartMatchedCooldown && (
               <button
                 type="button"
-                onClick={onStartCooldownStretch}
-                className="w-full h-14 rounded-2xl font-semibold text-base text-white bf-tactile flex items-center justify-center gap-2.5 cursor-pointer"
+                onClick={() => onStartMatchedCooldown(matchedCooldown)}
+                className="w-full min-h-16 px-4 py-3 rounded-2xl text-white bf-tactile flex flex-col items-center justify-center gap-1 cursor-pointer"
                 style={{
                   background:
                     'linear-gradient(135deg, var(--phase-stretch-from), var(--phase-stretch-to))',
                   boxShadow: '0 16px 32px -14px var(--phase-stretch-from)',
                 }}
               >
-                <Sparkles size={19} />
-                + 5 Min Hüft- &amp; Rücken-Stretch anhängen
+                <span className="font-semibold text-base flex items-center justify-center gap-2">
+                  <Sparkles size={18} className="shrink-0" />
+                  <span>
+                    + {matchedCooldown.estimatedMinutes} Min {matchedCooldown.title}
+                  </span>
+                </span>
+                {matchedCooldown.exercises.length > 0 && (
+                  <span className="text-xs text-white/85 font-normal leading-snug line-clamp-1 max-w-full">
+                    {matchedCooldown.exercises.map((e) => e.nameDe).join(' · ')}
+                  </span>
+                )}
               </button>
             )}
 
@@ -633,25 +1143,88 @@ export function WorkoutPlayer({
 
       <div className="relative z-10 player-grid">
         {/* Top bar */}
-        <header className="player-header flex items-center justify-between gap-2.5">
+        <header className="player-header flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => {
               audioEngine.cancelSpeech();
               onExit();
             }}
-            className="h-11 px-3.5 rounded-xl bf-card bf-tactile flex items-center gap-2 text-sm font-medium cursor-pointer"
+            className="h-11 px-3 sm:px-3.5 rounded-xl bf-card bf-tactile flex items-center gap-2 text-sm font-medium min-w-0 cursor-pointer"
           >
-            <ArrowLeft size={17} />
-            <span className="truncate max-w-[150px] sm:max-w-[280px]">{title}</span>
+            <ArrowLeft size={17} className="shrink-0" />
+            <span
+              className={`truncate ${
+                showYgigToggle
+                  ? 'max-w-[100px] sm:max-w-[240px]'
+                  : 'max-w-[140px] sm:max-w-[280px]'
+              }`}
+            >
+              {title}
+            </span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Partner Style Quick Toggle (Idle) or Subtle YGIG Badge (Running/Paused) */}
+            {showYgigToggle && onPartnerStyleChange ? (
+              <div
+                role="group"
+                aria-label="Partner-Modus wählen"
+                className="flex items-center gap-0.5 h-11 p-1 rounded-xl bf-card overflow-hidden"
+              >
+                <button
+                  type="button"
+                  onClick={() => onPartnerStyleChange('simultaneous')}
+                  aria-pressed={partnerStyle === 'simultaneous'}
+                  style={{
+                    height: '100%',
+                    background:
+                      partnerStyle === 'simultaneous'
+                        ? `linear-gradient(135deg, ${visuals.from}, ${visuals.to})`
+                        : 'transparent',
+                    color: partnerStyle === 'simultaneous' ? '#FFFFFF' : 'var(--text-secondary)',
+                  }}
+                  className="px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold bf-tactile flex items-center justify-center cursor-pointer"
+                >
+                  Gleichzeitig
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPartnerStyleChange('ygig')}
+                  aria-pressed={partnerStyle === 'ygig'}
+                  style={{
+                    height: '100%',
+                    background:
+                      partnerStyle === 'ygig'
+                        ? `linear-gradient(135deg, ${visuals.from}, ${visuals.to})`
+                        : 'transparent',
+                    color: partnerStyle === 'ygig' ? '#FFFFFF' : 'var(--text-secondary)',
+                  }}
+                  className="px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold bf-tactile flex items-center justify-center cursor-pointer"
+                >
+                  YGIG
+                </button>
+              </div>
+            ) : isYgigActive ? (
+              <div
+                title="You Go, I Go — Partner wechseln sich ab"
+                className="flex items-center gap-1.5 h-10 px-2.5 sm:px-3 rounded-xl text-xs font-semibold tracking-wider uppercase border"
+                style={{
+                  background: visuals.soft,
+                  borderColor: visuals.from,
+                  color: visuals.from,
+                }}
+              >
+                <Users size={13} />
+                <span>YGIG</span>
+              </div>
+            ) : null}
+
             {/* Wake Lock badge — always highlighted if blocked by battery saver */}
             {wakeLockState === 'blocked' ? (
               <div
                 title="Energiesparmodus blockiert Wake Lock — Display ggf. manuell aktiv halten"
-                className="flex items-center gap-1.5 h-10 px-3 rounded-xl text-xs font-medium border"
+                className="flex items-center gap-1.5 h-10 px-2.5 sm:px-3 rounded-xl text-xs font-medium border"
                 style={{
                   background: 'var(--phase-switch-soft)',
                   borderColor: 'var(--phase-switch-from)',
@@ -659,7 +1232,7 @@ export function WorkoutPlayer({
                 }}
               >
                 <AlertTriangle size={14} />
-                <span>Sparmodus</span>
+                <span className="hidden xs:inline sm:inline">Sparmodus</span>
               </div>
             ) : (
               <div
@@ -685,7 +1258,7 @@ export function WorkoutPlayer({
               type="button"
               onClick={cycleAudioMode}
               aria-label="Audio-Modus wechseln"
-              className="h-11 px-3.5 rounded-xl bf-card bf-tactile flex items-center gap-2 text-xs sm:text-sm font-medium cursor-pointer"
+              className="h-11 px-3 sm:px-3.5 rounded-xl bf-card bf-tactile flex items-center gap-2 text-xs sm:text-sm font-medium cursor-pointer"
             >
               {audioMode === 'mute' ? (
                 <VolumeX size={16} />
@@ -801,10 +1374,44 @@ export function WorkoutPlayer({
           <section className="player-right-col min-w-0">
             {/* Active Exercise Card */}
             <div className="player-exercise-card bf-card rounded-[1.5rem] p-4 sm:p-5 lg:p-6">
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <p className="micro-label truncate">
-                  {isRestLike ? 'Gleich geht’s weiter mit' : currentSeg?.blockTitle ?? 'Übung'}
-                </p>
+              <div className="flex items-center justify-between gap-2 mb-1 min-w-0">
+                {currentSeg?.activePartnerName ? (
+                  <span
+                    className="inline-flex items-center gap-1.5 px-3 py-0.5 sm:py-1 rounded-full text-xs sm:text-sm lg:text-base font-bold tracking-wide truncate max-w-full"
+                    style={
+                      currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
+                        ? {
+                            background: `linear-gradient(135deg, ${visuals.from}, ${visuals.to})`,
+                            color: '#FFFFFF',
+                            boxShadow: `0 6px 16px -6px ${visuals.from}`,
+                          }
+                        : {
+                            background: visuals.soft,
+                            color: visuals.from,
+                            border: `1.5px solid ${visuals.from}`,
+                          }
+                    }
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full shrink-0"
+                      style={{
+                        background:
+                          currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
+                            ? '#FFFFFF'
+                            : visuals.from,
+                      }}
+                    />
+                    <span className="truncate">
+                      {currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
+                        ? `Jetzt dran: ${currentSeg.activePartnerName}`
+                        : `Gleich dran: ${currentSeg.activePartnerName}`}
+                    </span>
+                  </span>
+                ) : (
+                  <p className="micro-label truncate">
+                    {isRestLike ? 'Gleich geht’s weiter mit' : currentSeg?.blockTitle ?? 'Übung'}
+                  </p>
+                )}
                 {currentSeg?.targetReps && (
                   <span
                     className="font-mono-num text-xs font-semibold px-2.5 py-0.5 rounded-full shrink-0"
@@ -845,8 +1452,10 @@ export function WorkoutPlayer({
                 <div
                   className={`grid gap-2.5 ${activeProfiles.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}
                 >
-                  {activeProfiles.map((prof) => {
+                  {activeProfiles.map((prof, idx) => {
                     const w = getWeight(prof.id, displayExercise.id);
+                    const isPartnerActive = hasActivePartnerTurn && idx === activePartnerIdx;
+                    const isPartnerResting = hasActivePartnerTurn && idx !== activePartnerIdx;
                     return (
                       <button
                         key={prof.id}
@@ -859,15 +1468,49 @@ export function WorkoutPlayer({
                             exerciseName: displayExercise.nameDe,
                           })
                         }
-                        className="player-weight-btn bf-card bf-tactile rounded-2xl p-3 sm:p-4 text-left flex items-center justify-between gap-2 cursor-pointer"
+                        style={
+                          isPartnerActive
+                            ? {
+                                border: `2px solid ${visuals.from}`,
+                                background: visuals.soft,
+                              }
+                            : undefined
+                        }
+                        className={`player-weight-btn bf-card bf-tactile rounded-2xl p-3 sm:p-4 text-left flex items-center justify-between gap-2 cursor-pointer transition-opacity duration-200 ${
+                          isPartnerResting ? 'opacity-60' : ''
+                        }`}
                       >
-                        <div className="min-w-0">
-                          <div className="micro-label truncate">{prof.displayName}</div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="micro-label truncate">{prof.displayName}</span>
+                            {isPartnerActive && (
+                              <span
+                                className="px-1.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0"
+                                style={{
+                                  background: visuals.from,
+                                  color: '#FFFFFF',
+                                }}
+                              >
+                                Aktiv
+                              </span>
+                            )}
+                            {isPartnerResting && (
+                              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] shrink-0">
+                                Pause
+                              </span>
+                            )}
+                          </div>
                           <div className="player-weight-val font-mono-num text-lg sm:text-2xl font-semibold mt-0.5">
                             {formatWeightLabel(w.kg, w.isDoubleKb)}
                           </div>
                         </div>
-                        <Dumbbell size={18} className="text-[var(--text-muted)] shrink-0" />
+                        <Dumbbell
+                          size={18}
+                          className="shrink-0"
+                          style={{
+                            color: isPartnerActive ? visuals.from : 'var(--text-muted)',
+                          }}
+                        />
                       </button>
                     );
                   })}

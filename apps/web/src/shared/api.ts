@@ -1,12 +1,17 @@
 import type {
   AudioMode,
   CreateExerciseInput,
+  CreateWorkoutInput,
+  CreateWorkoutLogInput,
   ExerciseDto,
   ExerciseWeightDto,
   ProfileDto,
   ThemePreference,
   UpdateExerciseInput,
+  UpdateWorkoutInput,
+  UpdateWorkoutLogInput,
   WorkoutDto,
+  WorkoutLogDto,
 } from '@bellflow/core';
 
 export interface BootstrapPayload {
@@ -14,6 +19,7 @@ export interface BootstrapPayload {
   exercises: ExerciseDto[];
   weights: ExerciseWeightDto[];
   workouts: WorkoutDto[];
+  recentLogs: WorkoutLogDto[];
 }
 
 export class ApiError extends Error {
@@ -38,7 +44,8 @@ async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
 
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
-    const msg = typeof data.error === 'string' ? data.error : `Anfrage fehlgeschlagen (${res.status})`;
+    const msg =
+      typeof data.error === 'string' ? data.error : `Anfrage fehlgeschlagen (${res.status})`;
     throw new ApiError(res.status, msg);
   }
   return data as T;
@@ -108,6 +115,53 @@ export const api = {
 
   deleteExercise: (id: string) =>
     requestJson<{ deleted: boolean; id: string }>(`/api/exercises/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({}),
+    }),
+
+  createWorkout: (input: CreateWorkoutInput) =>
+    requestJson<WorkoutDto>('/api/workouts', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  updateWorkout: (id: string, patch: UpdateWorkoutInput) =>
+    requestJson<WorkoutDto>(`/api/workouts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteWorkout: (id: string) =>
+    requestJson<{ deleted: boolean; id: string }>(`/api/workouts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({}),
+    }),
+
+  duplicateWorkout: (id: string) =>
+    requestJson<WorkoutDto>(`/api/workouts/${encodeURIComponent(id)}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  getLogs: (limit?: number) =>
+    requestJson<WorkoutLogDto[]>(
+      limit !== undefined ? `/api/logs?limit=${encodeURIComponent(String(limit))}` : '/api/logs',
+    ),
+
+  createLog: (input: CreateWorkoutLogInput) =>
+    requestJson<WorkoutLogDto>('/api/logs', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  updateLog: (id: string, patch: UpdateWorkoutLogInput) =>
+    requestJson<WorkoutLogDto>(`/api/logs/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteLog: (id: string) =>
+    requestJson<{ deleted: boolean; id: string }>(`/api/logs/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       body: JSON.stringify({}),
     }),
