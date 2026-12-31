@@ -35,6 +35,7 @@ import {
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   Check,
   CloudOff,
   Dumbbell,
@@ -60,6 +61,10 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ExerciseMotionStage, hasStopMotion } from '../motion/ExerciseMotionStage';
+import {
+  getFirstMotionFrameSrc,
+  LivePlayerMotionStage,
+} from '../motion/LivePlayerMotionStage';
 import { audioEngine } from './audio';
 import { useScreenWakeLock } from './wakeLock';
 
@@ -187,7 +192,9 @@ export function WorkoutPlayer({
   allExercises,
 }: WorkoutPlayerProps) {
   const rawUid = useId();
-  const ringGradId = `bf-ring-${rawUid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const cleanUid = rawUid.replace(/[^a-zA-Z0-9_-]/g, '');
+  const ringGradId = `bf-ring-${cleanUid}`;
+  const ringGlowId = `bf-ring-glow-${cleanUid}`;
 
   const activeProfiles = useMemo(() => {
     if (audience.mode === 'partner') return profiles;
@@ -803,13 +810,25 @@ export function WorkoutPlayer({
     onAudioModeChange(nextMode);
   };
 
-  // Ring geometry
-  const ringSize = 280;
-  const strokeWidth = 11;
-  const radius = (ringSize - strokeWidth * 2) / 2;
+  // Ring geometry (with room for outer chronometer ticks & glowing leading tip orb)
+  const ringSize = 300;
+  const ringCenter = ringSize / 2;
+  const strokeWidth = 13;
+  const radius = 124;
   const circumference = 2 * Math.PI * radius;
   const ringRemainingRatio = effectiveStatus === 'finished' ? 0 : 1 - snapshot.segmentProgress;
-  const dashOffset = circumference * (1 - Math.max(0, Math.min(1, ringRemainingRatio)));
+  const clampedRatio = Math.max(0, Math.min(1, ringRemainingRatio));
+  const dashOffset = circumference * (1 - clampedRatio);
+  const tipAngle = 2 * Math.PI * clampedRatio;
+  const tipX = ringCenter + radius * Math.cos(tipAngle);
+  const tipY = ringCenter + radius * Math.sin(tipAngle);
+
+  const isRunning = effectiveStatus === 'running';
+  const isCountdown =
+    isRunning && snapshot.segmentRemainingSec > 0 && snapshot.segmentRemainingSec <= 3;
+  const isNextImminent =
+    isRunning && snapshot.segmentRemainingSec > 0 && snapshot.segmentRemainingSec <= 5;
+  const nextThumbSrc = getFirstMotionFrameSrc(currentSeg?.nextExercise?.id);
 
   const displayExercise =
     currentSeg?.kind === 'rest' || currentSeg?.kind === 'round_rest' || currentSeg?.kind === 'prep'
@@ -1210,14 +1229,26 @@ export function WorkoutPlayer({
 
   return (
     <div className="relative safe-player-shell overflow-hidden">
-      {/* Morphing radial ambient phase light */}
+      {/* Living dual-orb ambient phase light field */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bf-ambient-glow"
-        style={{
-          background: `radial-gradient(circle at 38% 36%, ${visuals.glow} 0%, transparent 62%)`,
-        }}
-      />
+        className="pointer-events-none fixed inset-0 bf-ambient-glow overflow-hidden"
+      >
+        <div
+          className="bf-ambient-orb-a absolute -top-24 -left-24 w-[62vw] h-[62vw] max-w-[780px] max-h-[780px] rounded-full blur-3xl"
+          style={{
+            background: `radial-gradient(circle, ${visuals.glow} 0%, transparent 68%)`,
+            opacity: isRunning ? 1 : 0.72,
+          }}
+        />
+        <div
+          className="bf-ambient-orb-b absolute -bottom-28 -right-24 w-[58vw] h-[58vw] max-w-[740px] max-h-[740px] rounded-full blur-3xl"
+          style={{
+            background: `radial-gradient(circle, ${visuals.glow} 0%, transparent 70%)`,
+            opacity: isRunning ? 0.95 : 0.65,
+          }}
+        />
+      </div>
 
       {/* Visual pulse overlay on phase transition */}
       {flashKey > 0 && (
@@ -1395,37 +1426,115 @@ export function WorkoutPlayer({
 
         {/* Main stage (adapts seamlessly to Pixel Portrait, Pixel Landscape & Galaxy Tab S10 FE!) */}
         <div className="player-stage">
-          {/* Left Column: Hero Ring + Countdown + Tablet Controls */}
-          <section className="player-left-col bf-hero rounded-[1.75rem] p-4 sm:p-6 relative overflow-hidden">
-            {/* Phase Header Pill + Block & Round Progress */}
-            <div className="w-full flex items-center justify-between gap-2 mb-1 min-w-0">
+          {/* Left Column: Luminous Hero Ring + Bold Block/Round + Countdown + Tablet Controls */}
+          <section
+            className={`player-left-col bf-hero bf-phase-glow-card rounded-[1.75rem] p-4 sm:p-6 relative overflow-hidden ${
+              isRunning ? 'bf-card-breathing' : ''
+            } ${isCountdown ? 'bf-card-countdown' : ''}`}
+            style={
+              {
+                '--glow-from': visuals.from,
+                '--glow-to': visuals.to,
+                '--glow-soft': visuals.soft,
+              } as React.CSSProperties
+            }
+          >
+            {/* Subtle top-edge luminous gradient accent hairline */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
+              style={{
+                background: `linear-gradient(90deg, transparent 5%, ${visuals.from} 35%, ${visuals.to} 65%, transparent 95%)`,
+                opacity: isRunning ? 0.95 : 0.6,
+              }}
+            />
+
+            {/* Phase Header Pill + Bold High-Contrast Block & Round Badges */}
+            <div className="w-full flex items-center justify-between gap-1.5 sm:gap-2 mb-1 min-w-0">
               <span
-                className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wider uppercase shrink-0"
+                className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-sm lg:text-base font-bold tracking-wider uppercase min-w-0 border"
                 style={{
                   background: visuals.soft,
                   color: visuals.from,
+                  borderColor: visuals.from,
+                  boxShadow: isRunning ? `0 0 18px -6px ${visuals.from}` : 'none',
                 }}
               >
-                <span className="h-2 w-2 rounded-full shrink-0" style={{ background: visuals.from }} />
-                {currentSeg?.label ?? 'Bereit'}
+                <span
+                  className={`h-2 w-2 sm:h-2.5 sm:w-2.5 rounded-full shrink-0 ${isRunning ? 'bf-live-dot' : ''}`}
+                  style={{ background: visuals.from }}
+                />
+                <span className="truncate">{currentSeg?.label ?? 'Bereit'}</span>
               </span>
 
-              <span className="font-mono-num text-xs sm:text-sm text-[var(--text-secondary)] truncate min-w-0">
-                {currentSeg && currentSeg.totalBlocks > 1
-                  ? `Block ${currentSeg.blockIndex + 1}/${currentSeg.totalBlocks} · `
-                  : ''}
-                Runde{' '}
-                {currentSeg
-                  ? `${String(currentSeg.round).padStart(2, '0')}/${String(currentSeg.totalRounds).padStart(2, '0')}`
-                  : '01/01'}
-              </span>
+              <div
+                className="inline-flex items-center gap-1.5 sm:gap-3 px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full border shrink-0"
+                style={{
+                  background: 'var(--surface-subtle-hover)',
+                  borderColor: 'var(--hairline-strong)',
+                }}
+              >
+                {currentSeg && currentSeg.totalBlocks > 1 && (
+                  <>
+                    <span className="inline-flex items-baseline gap-1">
+                      <span className="text-[9px] sm:text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        Block
+                      </span>
+                      <span className="font-mono-num text-xs sm:text-base lg:text-lg font-extrabold text-[var(--text-primary)]">
+                        {currentSeg.blockIndex + 1}
+                        <span className="text-[var(--text-muted)] font-semibold">
+                          /{currentSeg.totalBlocks}
+                        </span>
+                      </span>
+                    </span>
+                    <span className="h-3 sm:h-3.5 w-px bg-[var(--hairline-strong)]" aria-hidden="true" />
+                  </>
+                )}
+                <span className="inline-flex items-baseline gap-1">
+                  <span className="text-[9px] sm:text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Runde
+                  </span>
+                  <span className="font-mono-num text-xs sm:text-base lg:text-lg font-extrabold">
+                    <span style={{ color: visuals.from }}>
+                      {currentSeg ? String(currentSeg.round).padStart(2, '0') : '01'}
+                    </span>
+                    <span className="text-[var(--text-muted)] font-semibold">
+                      /{currentSeg ? String(currentSeg.totalRounds).padStart(2, '0') : '01'}
+                    </span>
+                  </span>
+                </span>
+              </div>
             </div>
 
-            {/* SVG Gradient Progress Ring */}
+            {/* Luminous Chronometer SVG Progress Ring */}
             <div className="relative player-ring-box flex items-center justify-center my-auto">
+              {/* Soft breathing halo wave behind ring while running */}
+              {isRunning && (
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-2 rounded-full border-2 ${
+                    isCountdown ? 'bf-ring-ripple-fast' : 'bf-ring-ripple'
+                  }`}
+                  style={{
+                    borderColor: visuals.from,
+                    boxShadow: `0 0 36px -4px ${visuals.from}`,
+                  }}
+                />
+              )}
+
+              {/* Subtle soft radial ambient core inside ring */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-6 rounded-full"
+                style={{
+                  background: `radial-gradient(circle, ${visuals.soft} 0%, transparent 72%)`,
+                  opacity: isRunning ? 0.95 : 0.55,
+                }}
+              />
+
               <svg
                 viewBox={`0 0 ${ringSize} ${ringSize}`}
-                className="w-full h-full -rotate-90"
+                className="w-full h-full -rotate-90 overflow-visible"
                 aria-hidden="true"
               >
                 <defs>
@@ -1433,18 +1542,43 @@ export function WorkoutPlayer({
                     <stop offset="0%" stopColor={visuals.from} />
                     <stop offset="100%" stopColor={visuals.to} />
                   </linearGradient>
+                  <filter id={ringGlowId} x="-25%" y="-25%" width="150%" height="150%">
+                    <feDropShadow
+                      dx="0"
+                      dy="0"
+                      stdDeviation={isCountdown ? '5.5' : '3.5'}
+                      floodColor={visuals.from}
+                      floodOpacity={isRunning ? '0.68' : '0.38'}
+                    />
+                  </filter>
                 </defs>
+
+                {/* Subtle outer studio dial tick ring */}
                 <circle
-                  cx={ringSize / 2}
-                  cy={ringSize / 2}
+                  cx={ringCenter}
+                  cy={ringCenter}
+                  r={radius + 14}
+                  fill="none"
+                  stroke="var(--hairline-strong)"
+                  strokeWidth={2}
+                  strokeDasharray="2 12.45"
+                  opacity={isRunning ? 0.85 : 0.45}
+                />
+
+                {/* Base track */}
+                <circle
+                  cx={ringCenter}
+                  cy={ringCenter}
                   r={radius}
                   fill="none"
                   stroke="var(--ring-track)"
                   strokeWidth={strokeWidth}
                 />
+
+                {/* Active luminous gradient arc */}
                 <circle
-                  cx={ringSize / 2}
-                  cy={ringSize / 2}
+                  cx={ringCenter}
+                  cy={ringCenter}
                   r={radius}
                   fill="none"
                   stroke={`url(#${ringGradId})`}
@@ -1452,117 +1586,160 @@ export function WorkoutPlayer({
                   strokeLinecap="round"
                   strokeDasharray={circumference}
                   strokeDashoffset={dashOffset}
+                  filter={`url(#${ringGlowId})`}
                   style={{ transition: 'stroke 420ms ease' }}
                 />
+
+                {/* Glowing live orb riding the exact moving tip of the progress arc */}
+                {clampedRatio > 0.01 && (
+                  <g>
+                    <circle
+                      cx={tipX}
+                      cy={tipY}
+                      r={isCountdown ? 12.5 : 10.5}
+                      fill={visuals.to}
+                      opacity={isRunning ? 0.36 : 0.22}
+                    />
+                    <circle
+                      cx={tipX}
+                      cy={tipY}
+                      r={6.5}
+                      fill="#FFFFFF"
+                      stroke={visuals.from}
+                      strokeWidth={3.2}
+                    />
+                  </g>
+                )}
               </svg>
 
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-4">
-                <div className="font-display font-bold tracking-tight player-countdown-digits">
+                <div
+                  key={isCountdown ? `pop-${snapshot.segmentRemainingSec}` : 'steady'}
+                  className={`font-display font-bold tracking-tight player-countdown-digits ${
+                    isCountdown ? 'bf-digit-pop' : ''
+                  }`}
+                  style={
+                    isCountdown
+                      ? {
+                          color: visuals.from,
+                          textShadow: `0 0 28px ${visuals.glow}`,
+                        }
+                      : undefined
+                  }
+                >
                   {snapshot.segmentRemainingSec < 60
                     ? String(snapshot.segmentRemainingSec).padStart(2, '0')
                     : formatClockMs(snapshot.segmentRemainingMs)}
                 </div>
-                <div className="font-mono-num text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
+                <div className="font-mono-num text-xs sm:text-sm lg:text-base font-semibold text-[var(--text-secondary)] mt-1 px-2.5 py-0.5 rounded-full bg-[var(--surface-subtle)]">
                   Rest {formatClockMs(snapshot.totalRemainingMs)}
                 </div>
               </div>
             </div>
 
-            {/* Overall Workout Progress Hairline + Tablet Controls */}
+            {/* Overall Workout Progress Shimmer Bar + Tablet Controls */}
             <div className="w-full space-y-3 mt-1">
-              <div className="w-full h-1.5 rounded-full bg-[var(--ring-track)] overflow-hidden">
+              <div className="w-full h-2 rounded-full bg-[var(--ring-track)] overflow-hidden relative">
                 <div
-                  className="h-full rounded-full"
+                  className={`h-full rounded-full relative overflow-hidden ${
+                    isRunning ? 'bf-progress-shimmer' : ''
+                  }`}
                   style={{
                     width: `${Math.round(snapshot.overallProgress * 1000) / 10}%`,
                     background: `linear-gradient(90deg, ${visuals.from}, ${visuals.to})`,
+                    boxShadow: `0 0 12px ${visuals.from}`,
                   }}
                 />
               </div>
               <div className="player-tablet-controls flex-col items-center gap-2 pt-1">
                 {renderTransportControls(false)}
-                <p className="hidden lg:block text-[11px] text-[var(--text-muted)] tracking-wide">
+                <p className="bf-keyboard-hint text-[11px] text-[var(--text-muted)] tracking-wide">
                   Leertaste: Start/Pause · ← / →: Phase wechseln · Übung antippen: Technik
                 </p>
               </div>
             </div>
           </section>
 
-          {/* Right Column: Current Exercise, 5-Word Cue, Partner Weights, Next Preview & Phone Landscape Controls */}
+          {/* Right Column: Compact Exercise Header + Live Stop-Motion Stage + Glowing Next Preview */}
           <section className="player-right-col min-w-0">
-            {/* Active Exercise Card (tappable to quickly peek at Stop-Motion & technique cues) */}
+            {/* Active Exercise Header Card */}
             {displayExercise ? (
-              <button
-                type="button"
-                onClick={() => openExercisePeek(displayExercise.id)}
-                aria-label={`${displayExercise.nameDe} — Technik und Bewegung kurz ansehen`}
-                className="player-exercise-card bf-card bf-tactile rounded-[1.5rem] p-4 sm:p-5 lg:p-6 w-full max-w-full min-w-0 text-left cursor-pointer group overflow-hidden"
-              >
-                <div className="flex items-center justify-between gap-2 mb-1 min-w-0 w-full">
-                  {currentSeg?.activePartnerName ? (
-                    <span
-                      className="inline-flex items-center gap-1.5 px-3 py-0.5 sm:py-1 rounded-full text-xs sm:text-sm lg:text-base font-bold tracking-wide truncate min-w-0 max-w-full"
-                      style={
-                        currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
-                          ? {
-                              background: `linear-gradient(135deg, ${visuals.from}, ${visuals.to})`,
-                              color: '#FFFFFF',
-                              boxShadow: `0 6px 16px -6px ${visuals.from}`,
-                            }
-                          : {
-                              background: visuals.soft,
-                              color: visuals.from,
-                              border: `1.5px solid ${visuals.from}`,
-                            }
-                      }
-                    >
+              <div className="player-exercise-card bf-card rounded-[1.5rem] p-3.5 sm:p-4 lg:p-5 w-full max-w-full min-w-0 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => openExercisePeek(displayExercise.id)}
+                  aria-label={`${displayExercise.nameDe} — Technik und Bewegung kurz ansehen`}
+                  className="w-full text-left cursor-pointer group block"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1 min-w-0 w-full">
+                    {currentSeg?.activePartnerName ? (
                       <span
-                        className="h-2 w-2 rounded-full shrink-0"
-                        style={{
-                          background:
-                            currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
-                              ? '#FFFFFF'
-                              : visuals.from,
-                        }}
-                      />
-                      <span className="truncate">
-                        {currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
-                          ? `Jetzt dran: ${currentSeg.activePartnerName}`
-                          : `Gleich dran: ${currentSeg.activePartnerName}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-0.5 sm:py-1 rounded-full text-xs sm:text-sm lg:text-base font-bold tracking-wide truncate min-w-0 max-w-full"
+                        style={
+                          currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
+                            ? {
+                                background: `linear-gradient(135deg, ${visuals.from}, ${visuals.to})`,
+                                color: '#FFFFFF',
+                                boxShadow: `0 6px 16px -6px ${visuals.from}`,
+                              }
+                            : {
+                                background: visuals.soft,
+                                color: visuals.from,
+                                border: `1.5px solid ${visuals.from}`,
+                              }
+                        }
+                      >
+                        <span
+                          className="h-2 w-2 rounded-full shrink-0"
+                          style={{
+                            background:
+                              currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
+                                ? '#FFFFFF'
+                                : visuals.from,
+                          }}
+                        />
+                        <span className="truncate">
+                          {currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
+                            ? `Jetzt dran: ${currentSeg.activePartnerName}`
+                            : `Gleich dran: ${currentSeg.activePartnerName}`}
+                        </span>
                       </span>
+                    ) : (
+                      <p className="micro-label truncate min-w-0 flex-1">
+                        {isRestLike ? 'Gleich geht’s weiter mit' : currentSeg?.blockTitle ?? 'Übung'}
+                      </p>
+                    )}
+
+                    <span
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border shrink-0 transition-colors"
+                      style={{
+                        background: 'var(--surface-subtle)',
+                        borderColor: 'var(--hairline)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <Eye size={12} />
+                      <span>Technik</span>
                     </span>
-                  ) : (
-                    <p className="micro-label truncate min-w-0 flex-1">
-                      {isRestLike ? 'Gleich geht’s weiter mit' : currentSeg?.blockTitle ?? 'Übung'}
-                    </p>
-                  )}
+                  </div>
 
-                  <span
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border shrink-0 transition-colors"
-                    style={{
-                      background: 'var(--surface-subtle)',
-                      borderColor: 'var(--hairline)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    <Eye size={12} />
-                    <span>Technik</span>
-                  </span>
-                </div>
+                  <h2 className="player-exercise-title font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-wide leading-tight truncate">
+                    {displayExercise.nameDe}
+                  </h2>
+                  <p className="player-exercise-cue text-sm sm:text-base lg:text-lg text-[var(--text-secondary)] mt-0.5 leading-snug">
+                    {displayExercise.shortCue}
+                  </p>
+                </button>
 
-                <h2 className="player-exercise-title font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-wide leading-tight truncate">
-                  {displayExercise.nameDe}
-                </h2>
-                <p className="player-exercise-cue text-sm sm:text-base lg:text-lg text-[var(--text-secondary)] mt-1 leading-snug">
-                  {displayExercise.shortCue}
-                </p>
-
-                {/* Target reps / block focus cue + Muscle tags */}
-                {(currentSeg?.targetReps || displayExercise.primaryMuscles.length > 0) && (
+                {/* Target reps + Muscle tags + compact optional inline weight pills */}
+                {(currentSeg?.targetReps ||
+                  displayExercise.primaryMuscles.length > 0 ||
+                  displayExercise.category === 'kettlebell' ||
+                  displayExercise.category === 'warmup') && (
                   <div
                     className={`${
                       currentSeg?.targetReps ? '' : 'player-muscle-tags '
-                    }flex flex-wrap items-center gap-1.5 mt-2.5`}
+                    }flex flex-wrap items-center gap-1.5 mt-2`}
                   >
                     {currentSeg?.targetReps && (
                       <span
@@ -1580,11 +1757,53 @@ export function WorkoutPlayer({
                         {MUSCLE_LABELS_DE[m] ?? m}
                       </span>
                     ))}
+                    {(displayExercise.category === 'kettlebell' ||
+                      displayExercise.category === 'warmup') &&
+                      activeProfiles.map((prof, idx) => {
+                        const w = getWeight(prof.id, displayExercise.id);
+                        if (displayExercise.category === 'warmup' && w.kg === null) return null;
+                        const isPartnerActive = hasActivePartnerTurn && idx === activePartnerIdx;
+                        return (
+                          <button
+                            key={prof.id}
+                            type="button"
+                            onClick={() =>
+                              setEditingWeight({
+                                profileId: prof.id,
+                                profileName: prof.displayName,
+                                exerciseId: displayExercise.id,
+                                exerciseName: displayExercise.nameDe,
+                              })
+                            }
+                            aria-label={`Gewicht für ${prof.displayName} anpassen`}
+                            className="player-muscle-tags inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono-num font-semibold border bf-tactile cursor-pointer"
+                            style={
+                              isPartnerActive
+                                ? {
+                                    background: visuals.soft,
+                                    borderColor: visuals.from,
+                                    color: visuals.from,
+                                  }
+                                : {
+                                    background: 'var(--surface-subtle)',
+                                    borderColor: 'var(--hairline)',
+                                    color: 'var(--text-secondary)',
+                                  }
+                            }
+                          >
+                            <Dumbbell size={11} className="shrink-0" />
+                            <span>
+                              {activeProfiles.length > 1 ? `${prof.displayName} ` : ''}
+                              {formatWeightLabel(w.kg, w.isDoubleKb)}
+                            </span>
+                          </button>
+                        );
+                      })}
                   </div>
                 )}
-              </button>
+              </div>
             ) : (
-              <div className="player-exercise-card bf-card rounded-[1.5rem] p-4 sm:p-5 lg:p-6">
+              <div className="player-exercise-card bf-card rounded-[1.5rem] p-4 sm:p-5">
                 <div className="flex items-center justify-between gap-2 mb-1 min-w-0">
                   <p className="micro-label truncate">
                     {isRestLike ? 'Gleich geht’s weiter mit' : currentSeg?.blockTitle ?? 'Übung'}
@@ -1605,108 +1824,137 @@ export function WorkoutPlayer({
               </div>
             )}
 
-            {/* Partner / Solo Weights (big, scannable & tappable to adjust live!) */}
-            {displayExercise &&
-              (displayExercise.category === 'kettlebell' || displayExercise.category === 'warmup') && (
-                <div
-                  className={`grid gap-2.5 ${activeProfiles.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}
-                >
-                  {activeProfiles.map((prof, idx) => {
-                    const w = getWeight(prof.id, displayExercise.id);
-                    const isPartnerActive = hasActivePartnerTurn && idx === activePartnerIdx;
-                    const isPartnerResting = hasActivePartnerTurn && idx !== activePartnerIdx;
-                    return (
-                      <button
-                        key={prof.id}
-                        type="button"
-                        onClick={() =>
-                          setEditingWeight({
-                            profileId: prof.id,
-                            profileName: prof.displayName,
-                            exerciseId: displayExercise.id,
-                            exerciseName: displayExercise.nameDe,
-                          })
-                        }
-                        style={
-                          isPartnerActive
-                            ? {
-                                border: `2px solid ${visuals.from}`,
-                                background: visuals.soft,
-                              }
-                            : undefined
-                        }
-                        className={`player-weight-btn bf-card bf-tactile rounded-2xl p-3 sm:p-4 text-left flex items-center justify-between gap-2 cursor-pointer transition-opacity duration-200 ${
-                          isPartnerResting ? 'opacity-60' : ''
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="micro-label truncate">{prof.displayName}</span>
-                            {isPartnerActive && (
-                              <span
-                                className="px-1.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0"
-                                style={{
-                                  background: visuals.from,
-                                  color: '#FFFFFF',
-                                }}
-                              >
-                                Aktiv
-                              </span>
-                            )}
-                            {isPartnerResting && (
-                              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] shrink-0">
-                                Pause
-                              </span>
-                            )}
-                          </div>
-                          <div className="player-weight-val font-mono-num text-lg sm:text-2xl font-semibold mt-0.5">
-                            {formatWeightLabel(w.kg, w.isDoubleKb)}
-                          </div>
-                        </div>
-                        <Dumbbell
-                          size={18}
-                          className="shrink-0"
-                          style={{
-                            color: isPartnerActive ? visuals.from : 'var(--text-muted)',
-                          }}
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+            {/* Live Stop-Motion Stage filling the center space of the right column */}
+            <LivePlayerMotionStage
+              exerciseId={displayExercise?.id ?? null}
+              exerciseName={displayExercise?.nameDe ?? currentSeg?.blockTitle ?? title}
+              fallbackCue={displayExercise?.shortCue ?? 'Bleib im Rhythmus — starke Haltung!'}
+              phaseFrom={visuals.from}
+              phaseTo={visuals.to}
+              phaseSoft={visuals.soft}
+              isTimerRunning={isRunning}
+              isCountdown={isCountdown}
+              isRestOrPrep={isRestLike}
+              isPausedOverlayOpen={Boolean(peekExerciseId || editingWeight)}
+              onInspect={displayExercise ? () => openExercisePeek(displayExercise.id) : undefined}
+            />
 
-            {/* Next Preview (tappable when a next exercise exists so you can peek during rest) */}
+            {/* Prominent Glowing "ALS NÄCHSTES" Preview Card */}
             {currentSeg?.nextExercise ? (
               <button
                 type="button"
                 onClick={() => openExercisePeek(currentSeg.nextExercise!.id)}
                 aria-label={`Als Nächstes: ${currentSeg.nextExercise.nameDe} — Technik kurz ansehen`}
-                className="player-next-card bf-card bf-tactile rounded-2xl px-4 py-2.5 sm:py-3 w-full max-w-full min-w-0 text-left flex items-center justify-between gap-3 cursor-pointer overflow-hidden"
+                className={`player-next-card bf-next-glow bf-tactile rounded-2xl px-4 py-3 w-full max-w-full min-w-0 text-left flex items-center justify-between gap-3 cursor-pointer overflow-hidden relative ${
+                  isNextImminent ? 'bf-next-ready' : ''
+                }`}
+                style={
+                  {
+                    '--glow-from': visuals.from,
+                    '--glow-to': visuals.to,
+                    '--glow-soft': visuals.soft,
+                  } as React.CSSProperties
+                }
               >
-                <div className="min-w-0">
-                  <span className="micro-label block">Als Nächstes</span>
-                  <span className="text-sm sm:text-base font-medium truncate block">
-                    {currentSeg.nextLabel ?? currentSeg.nextExercise.nameDe}
-                  </span>
+                {/* Luminous left vertical edge accent */}
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-2 bottom-2 w-1.5 rounded-r-full"
+                  style={{
+                    background: `linear-gradient(180deg, ${visuals.from}, ${visuals.to})`,
+                    boxShadow: `0 0 12px ${visuals.from}`,
+                  }}
+                />
+
+                <div className="flex items-center gap-3 min-w-0 pl-1.5">
+                  {nextThumbSrc && (
+                    <div
+                      className="h-11 w-11 sm:h-12 sm:w-12 rounded-xl overflow-hidden border shrink-0 flex items-center justify-center p-0.5"
+                      style={{
+                        background: '#F4EFE8',
+                        borderColor: 'var(--hairline-strong)',
+                      }}
+                    >
+                      <img
+                        src={nextThumbSrc}
+                        alt=""
+                        aria-hidden="true"
+                        className="w-full h-full object-contain select-none"
+                        draggable={false}
+                      />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <span
+                      className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-extrabold uppercase tracking-widest"
+                      style={{ color: visuals.from }}
+                    >
+                      <ArrowRight size={12} strokeWidth={2.75} />
+                      Als Nächstes
+                    </span>
+                    <span className="font-display text-xl sm:text-2xl lg:text-3xl font-bold tracking-wide text-[var(--text-primary)] truncate block leading-tight">
+                      {currentSeg.nextLabel ?? currentSeg.nextExercise.nameDe}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0 text-[var(--text-muted)]">
-                  <Eye size={14} />
-                  <span className="font-mono-num text-xs">
-                    {currentSeg.index + 1}/{timeline.segments.length}
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-mono-num text-xs sm:text-sm font-bold border"
+                    style={{
+                      background: 'var(--surface-subtle-hover)',
+                      borderColor: 'var(--hairline-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <Eye size={13} style={{ color: visuals.from }} />
+                    <span>
+                      {String(currentSeg.index + 1).padStart(2, '0')}/{timeline.segments.length}
+                    </span>
                   </span>
                 </div>
               </button>
             ) : (
-              <div className="player-next-card bf-card rounded-2xl px-4 py-2.5 sm:py-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <span className="micro-label block">Als Nächstes</span>
-                  <span className="text-sm sm:text-base font-medium truncate block">
+              <div
+                className="player-next-card bf-next-glow rounded-2xl px-4 py-3 flex items-center justify-between gap-3 relative overflow-hidden"
+                style={
+                  {
+                    '--glow-from': visuals.from,
+                    '--glow-to': visuals.to,
+                    '--glow-soft': visuals.soft,
+                  } as React.CSSProperties
+                }
+              >
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-2 bottom-2 w-1.5 rounded-r-full"
+                  style={{
+                    background: `linear-gradient(180deg, ${visuals.from}, ${visuals.to})`,
+                  }}
+                />
+                <div className="min-w-0 pl-1.5">
+                  <span
+                    className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-extrabold uppercase tracking-widest"
+                    style={{ color: visuals.from }}
+                  >
+                    <ArrowRight size={12} strokeWidth={2.75} />
+                    Als Nächstes
+                  </span>
+                  <span className="font-display text-xl sm:text-2xl lg:text-3xl font-bold tracking-wide text-[var(--text-primary)] truncate block leading-tight">
                     {currentSeg?.nextLabel ?? 'Geschafft'}
                   </span>
                 </div>
-                <span className="font-mono-num text-xs text-[var(--text-muted)] shrink-0">
-                  {currentSeg ? `${currentSeg.index + 1}/${timeline.segments.length}` : ''}
+                <span
+                  className="font-mono-num text-xs sm:text-sm font-bold px-2.5 py-1 rounded-full border shrink-0"
+                  style={{
+                    background: 'var(--surface-subtle-hover)',
+                    borderColor: 'var(--hairline-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {currentSeg
+                    ? `${String(currentSeg.index + 1).padStart(2, '0')}/${timeline.segments.length}`
+                    : ''}
                 </span>
               </div>
             )}
