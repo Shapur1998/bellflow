@@ -14,15 +14,18 @@ import {
   Check,
   Dumbbell,
   ExternalLink,
+  Film,
   Link2,
   Pencil,
   Play,
   Sparkles,
   Trash2,
+  User,
   Wind,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { ExerciseMotionStage, hasMotionPrototype } from '../motion/ExerciseMotionStage';
 import { AnatomicalMuscleMap } from './AnatomicalMuscleMap';
 
 interface ExerciseDetailSheetProps {
@@ -67,6 +70,13 @@ export function ExerciseDetailSheet({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const hasMotion = hasMotionPrototype(exercise.id);
+  const [visualTab, setVisualTab] = useState<'motion' | 'muscles'>('motion');
+
+  useEffect(() => {
+    setVisualTab('motion');
+  }, [exercise.id]);
 
   const isStretchOrYoga = exercise.category === 'stretching' || exercise.category === 'yoga';
   const accentFrom = isStretchOrYoga ? 'var(--phase-stretch-from)' : 'var(--phase-work-from)';
@@ -130,13 +140,153 @@ export function ExerciseDetailSheet({
     ]);
   };
 
+  const playerCueBanner = (
+    <div
+      className="rounded-2xl p-4 border"
+      style={{
+        background: accentSoft,
+        borderColor: 'var(--hairline)',
+      }}
+    >
+      <p className="micro-label mb-0.5" style={{ color: accentFrom }}>
+        Player-Cue (3-Meter-Merkhilfe)
+      </p>
+      <p className="text-base sm:text-lg font-semibold leading-snug">{exercise.shortCue}</p>
+    </div>
+  );
+
+  const infoAndVideoCards = (
+    <>
+      <div className="bf-card rounded-2xl p-4 space-y-2.5">
+        <div className="flex items-center gap-2">
+          <Sparkles size={15} style={{ color: accentFrom }} />
+          <span className="micro-label">Warum ist die Übung gut?</span>
+        </div>
+        <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
+          {exercise.whyGood}
+        </p>
+
+        <div className="pt-2 border-t border-[var(--hairline)] space-y-2">
+          <div>
+            <span className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] block mb-1">
+              Primärmuskeln
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {exercise.primaryMuscles.map((m) => (
+                <span
+                  key={m}
+                  className="px-2.5 py-0.5 rounded-full text-xs font-semibold"
+                  style={{ background: accentSoft, color: accentFrom }}
+                >
+                  {MUSCLE_LABELS_DE[m] ?? m}
+                </span>
+              ))}
+            </div>
+          </div>
+          {exercise.secondaryMuscles.length > 0 && (
+            <div>
+              <span className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] block mb-1">
+                Sekundär
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {exercise.secondaryMuscles.map((m) => (
+                  <span
+                    key={m}
+                    className="px-2.5 py-0.5 rounded-full text-xs bg-[var(--surface-subtle)] text-[var(--text-secondary)]"
+                  >
+                    {MUSCLE_LABELS_DE[m] ?? m}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* External Video Link */}
+      <div className="bf-card rounded-2xl p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="micro-label flex items-center gap-1.5">
+            <Link2 size={14} />
+            Externes Technik-Video
+          </span>
+          {!editingLink && (
+            <button
+              type="button"
+              onClick={() => {
+                setLinkInput(exercise.mediaUrl ?? '');
+                setLinkError(null);
+                setEditingLink(true);
+              }}
+              className="text-xs font-medium text-[var(--phase-work-from)] hover:underline cursor-pointer"
+            >
+              {exercise.mediaUrl ? 'Ändern' : '+ Link hinzufügen'}
+            </button>
+          )}
+        </div>
+
+        {editingLink ? (
+          <div className="space-y-2">
+            <input
+              type="url"
+              value={linkInput}
+              onChange={(e) => setLinkInput(e.target.value)}
+              placeholder="https://www.youtube.com/watch?v=..."
+              className="w-full h-10 px-3 rounded-xl bg-[var(--surface-subtle)] border border-[var(--hairline)] text-xs focus:outline-none focus:border-[var(--phase-work-from)]"
+            />
+            {linkError && (
+              <p className="text-xs" style={{ color: 'var(--phase-switch-from)' }}>
+                {linkError}
+              </p>
+            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={savingLink}
+                onClick={() => void handleSaveLink()}
+                className="h-9 px-3.5 rounded-lg text-white text-xs font-semibold bf-tactile flex items-center gap-1.5 cursor-pointer"
+                style={{
+                  background: `linear-gradient(135deg, ${accentFrom}, ${accentTo})`,
+                }}
+              >
+                <Check size={14} />
+                Speichern
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingLink(false)}
+                className="h-9 px-3 rounded-lg bf-card text-xs cursor-pointer"
+              >
+                Abbrechen
+              </button>
+            </div>
+          </div>
+        ) : exercise.mediaUrl && exercise.mediaUrl.startsWith('https://') ? (
+          <a
+            href={exercise.mediaUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-2 text-sm font-medium text-[var(--phase-rest-from)] hover:underline break-all"
+          >
+            <ExternalLink size={15} className="shrink-0" />
+            <span>Technik-Video in neuem Tab öffnen</span>
+          </a>
+        ) : (
+          <p className="text-xs text-[var(--text-muted)]">
+            Noch kein externer Video-Link hinterlegt.
+          </p>
+        )}
+      </div>
+    </>
+  );
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-3xl max-h-[92dvh] overflow-y-auto bf-hero rounded-t-[1.75rem] sm:rounded-[1.75rem] p-5 sm:p-7 space-y-5"
+        className={`w-full ${hasMotion ? 'max-w-4xl' : 'max-w-3xl'} max-h-[92dvh] overflow-y-auto bf-hero rounded-t-[1.75rem] sm:rounded-[1.75rem] p-5 sm:p-7 space-y-5`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header */}
@@ -193,154 +343,97 @@ export function ExerciseDetailSheet({
           </div>
         </div>
 
-        {/* 5-Word Player Cue Banner */}
-        <div
-          className="rounded-2xl p-4 border"
-          style={{
-            background: accentSoft,
-            borderColor: 'var(--hairline)',
-          }}
-        >
-          <p className="micro-label mb-0.5" style={{ color: accentFrom }}>
-            Player-Cue (3-Meter-Merkhilfe)
-          </p>
-          <p className="text-base sm:text-lg font-semibold leading-snug">{exercise.shortCue}</p>
-        </div>
-
-        {/* 2-Column Overview: Anatomical SVG Muscle Map + Why Good & Muscle Tags */}
-        <div className="grid grid-cols-1 md:grid-cols-[1.05fr_0.95fr] gap-4 items-start">
-          <div className="bf-card rounded-2xl p-4">
-            <AnatomicalMuscleMap
-              primaryMuscles={exercise.primaryMuscles}
-              secondaryMuscles={exercise.secondaryMuscles}
-              accentTone={isStretchOrYoga ? 'stretch' : 'work'}
-              compact
-            />
-          </div>
-
-          <div className="space-y-4">
-            <div className="bf-card rounded-2xl p-4 space-y-2.5">
-              <div className="flex items-center gap-2">
-                <Sparkles size={15} style={{ color: accentFrom }} />
-                <span className="micro-label">Warum ist die Übung gut?</span>
-              </div>
-              <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
-                {exercise.whyGood}
-              </p>
-
-              <div className="pt-2 border-t border-[var(--hairline)] space-y-2">
-                <div>
-                  <span className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] block mb-1">
-                    Primärmuskeln
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {exercise.primaryMuscles.map((m) => (
-                      <span
-                        key={m}
-                        className="px-2.5 py-0.5 rounded-full text-xs font-semibold"
-                        style={{ background: accentSoft, color: accentFrom }}
-                      >
-                        {MUSCLE_LABELS_DE[m] ?? m}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                {exercise.secondaryMuscles.length > 0 && (
-                  <div>
-                    <span className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] block mb-1">
-                      Sekundär
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {exercise.secondaryMuscles.map((m) => (
-                        <span
-                          key={m}
-                          className="px-2.5 py-0.5 rounded-full text-xs bg-[var(--surface-subtle)] text-[var(--text-secondary)]"
-                        >
-                          {MUSCLE_LABELS_DE[m] ?? m}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* External Video Link */}
-            <div className="bf-card rounded-2xl p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="micro-label flex items-center gap-1.5">
-                  <Link2 size={14} />
-                  Externes Technik-Video
-                </span>
-                {!editingLink && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLinkInput(exercise.mediaUrl ?? '');
-                      setLinkError(null);
-                      setEditingLink(true);
-                    }}
-                    className="text-xs font-medium text-[var(--phase-work-from)] hover:underline cursor-pointer"
-                  >
-                    {exercise.mediaUrl ? 'Ändern' : '+ Link hinzufügen'}
-                  </button>
-                )}
-              </div>
-
-              {editingLink ? (
-                <div className="space-y-2">
-                  <input
-                    type="url"
-                    value={linkInput}
-                    onChange={(e) => setLinkInput(e.target.value)}
-                    placeholder="https://www.youtube.com/watch?v=..."
-                    className="w-full h-10 px-3 rounded-xl bg-[var(--surface-subtle)] border border-[var(--hairline)] text-xs focus:outline-none focus:border-[var(--phase-work-from)]"
-                  />
-                  {linkError && (
-                    <p className="text-xs" style={{ color: 'var(--phase-switch-from)' }}>
-                      {linkError}
-                    </p>
-                  )}
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={savingLink}
-                      onClick={() => void handleSaveLink()}
-                      className="h-9 px-3.5 rounded-lg text-white text-xs font-semibold bf-tactile flex items-center gap-1.5 cursor-pointer"
-                      style={{
-                        background: `linear-gradient(135deg, ${accentFrom}, ${accentTo})`,
-                      }}
-                    >
-                      <Check size={14} />
-                      Speichern
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingLink(false)}
-                      className="h-9 px-3 rounded-lg bf-card text-xs cursor-pointer"
-                    >
-                      Abbrechen
-                    </button>
-                  </div>
-                </div>
-              ) : exercise.mediaUrl && exercise.mediaUrl.startsWith('https://') ? (
-                <a
-                  href={exercise.mediaUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 text-sm font-medium text-[var(--phase-rest-from)] hover:underline break-all"
+        {/* Top Overview: Motion Prototype Showcase (for 5 prototype exercises) OR Classic Muscle Map Layout */}
+        {hasMotion ? (
+          <div className="grid grid-cols-1 md:grid-cols-[1.2fr_0.8fr] gap-4 items-start">
+            {/* Left Primary Visual Column: Immediate Motion Stage on Mobile & Tablet + 1-Tap Muscle Map Tab */}
+            <div className="space-y-2.5 min-w-0">
+              <div
+                role="tablist"
+                aria-label="Übungsansicht wählen"
+                className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--surface-subtle)] border border-[var(--hairline)]"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={visualTab === 'motion'}
+                  onClick={() => setVisualTab('motion')}
+                  className="h-10 px-3 rounded-lg text-xs font-semibold bf-tactile flex items-center justify-center gap-1.5 cursor-pointer"
+                  style={{
+                    background: visualTab === 'motion' ? accentSoft : 'transparent',
+                    color: visualTab === 'motion' ? accentFrom : 'var(--text-secondary)',
+                    border:
+                      visualTab === 'motion'
+                        ? `1px solid ${accentFrom}`
+                        : '1px solid transparent',
+                  }}
                 >
-                  <ExternalLink size={15} className="shrink-0" />
-                  <span>Technik-Video in neuem Tab öffnen</span>
-                </a>
+                  <Film size={14} />
+                  <span>Bewegung (A/B)</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={visualTab === 'muscles'}
+                  onClick={() => setVisualTab('muscles')}
+                  className="h-10 px-3 rounded-lg text-xs font-semibold bf-tactile flex items-center justify-center gap-1.5 cursor-pointer"
+                  style={{
+                    background: visualTab === 'muscles' ? accentSoft : 'transparent',
+                    color: visualTab === 'muscles' ? accentFrom : 'var(--text-secondary)',
+                    border:
+                      visualTab === 'muscles'
+                        ? `1px solid ${accentFrom}`
+                        : '1px solid transparent',
+                  }}
+                >
+                  <User size={14} />
+                  <span>Muskelkarte</span>
+                </button>
+              </div>
+
+              {visualTab === 'motion' ? (
+                <ExerciseMotionStage
+                  exerciseId={exercise.id}
+                  accentTone={isStretchOrYoga ? 'stretch' : 'work'}
+                />
               ) : (
-                <p className="text-xs text-[var(--text-muted)]">
-                  Noch kein externer Video-Link hinterlegt.
-                </p>
+                <div className="bf-card rounded-2xl p-4">
+                  <AnatomicalMuscleMap
+                    primaryMuscles={exercise.primaryMuscles}
+                    secondaryMuscles={exercise.secondaryMuscles}
+                    accentTone={isStretchOrYoga ? 'stretch' : 'work'}
+                    compact
+                  />
+                </div>
               )}
             </div>
+
+            {/* Right Info Column: Player Cue + Why Good & Muscle Tags + External Video */}
+            <div className="space-y-4 min-w-0">
+              {playerCueBanner}
+              {infoAndVideoCards}
+            </div>
           </div>
-        </div>
+        ) : (
+          <>
+            {/* 5-Word Player Cue Banner */}
+            {playerCueBanner}
+
+            {/* 2-Column Overview: Anatomical SVG Muscle Map + Why Good & Muscle Tags */}
+            <div className="grid grid-cols-1 md:grid-cols-[1.05fr_0.95fr] gap-4 items-start">
+              <div className="bf-card rounded-2xl p-4">
+                <AnatomicalMuscleMap
+                  primaryMuscles={exercise.primaryMuscles}
+                  secondaryMuscles={exercise.secondaryMuscles}
+                  accentTone={isStretchOrYoga ? 'stretch' : 'work'}
+                  compact
+                />
+              </div>
+
+              <div className="space-y-4">{infoAndVideoCards}</div>
+            </div>
+          </>
+        )}
 
         {/* Personal Kettlebell Weight Picker per Profile (4-32 kg + Bodyweight + 2x Toggle) */}
         <section className="bf-card rounded-2xl p-4 sm:p-5 space-y-3.5">

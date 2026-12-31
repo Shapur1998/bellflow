@@ -9,8 +9,9 @@ import {
   type MuscleId,
   type ProfileDto,
 } from '@bellflow/core';
-import { ChevronRight, Dumbbell, Plus, Search, X } from 'lucide-react';
+import { ChevronRight, Dumbbell, Film, Plus, Search, Sparkles, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { hasMotionPrototype } from '../motion/ExerciseMotionStage';
 import type { ActiveAudience } from '../player/WorkoutPlayer';
 import { AnatomicalMuscleMap } from './AnatomicalMuscleMap';
 
@@ -41,7 +42,13 @@ export function CatalogView({
 }: CatalogViewProps) {
   const [selectedMuscle, setSelectedMuscle] = useState<MuscleId | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<'all' | ExerciseCategory>('all');
+  const [onlyMotionProto, setOnlyMotionProto] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+
+  const motionProtoCount = useMemo(
+    () => exercises.filter((ex) => hasMotionPrototype(ex.id)).length,
+    [exercises],
+  );
 
   const activeProfiles = useMemo(() => {
     if (audience.mode === 'partner') return profiles;
@@ -49,12 +56,13 @@ export function CatalogView({
     return found ? [found] : profiles.slice(0, 1);
   }, [audience, profiles]);
 
-  // Compute exercise counts per muscle group (respecting category filter)
+  // Compute exercise counts per muscle group (respecting category & motion-prototype filter)
   const muscleCounts = useMemo(() => {
     const counts: Partial<Record<MuscleId, number>> = {};
     for (const m of MUSCLE_IDS) counts[m] = 0;
     for (const ex of exercises) {
       if (selectedCategory !== 'all' && ex.category !== selectedCategory) continue;
+      if (onlyMotionProto && !hasMotionPrototype(ex.id)) continue;
       const allMuscles = new Set([...ex.primaryMuscles, ...ex.secondaryMuscles]);
       for (const m of allMuscles) {
         if (m in counts) {
@@ -63,12 +71,15 @@ export function CatalogView({
       }
     }
     return counts;
-  }, [exercises, selectedCategory]);
+  }, [exercises, selectedCategory, onlyMotionProto]);
 
   const filteredExercises = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return exercises.filter((ex) => {
       if (selectedCategory !== 'all' && ex.category !== selectedCategory) {
+        return false;
+      }
+      if (onlyMotionProto && !hasMotionPrototype(ex.id)) {
         return false;
       }
       if (
@@ -92,7 +103,7 @@ export function CatalogView({
       }
       return true;
     });
-  }, [exercises, selectedCategory, selectedMuscle, searchQuery]);
+  }, [exercises, selectedCategory, onlyMotionProto, selectedMuscle, searchQuery]);
 
   const getWeight = (profileId: string, exerciseId: string) => {
     const entry = weights.find((w) => w.profileId === profileId && w.exerciseId === exerciseId);
@@ -220,6 +231,25 @@ export function CatalogView({
                 );
               })}
 
+              {motionProtoCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyMotionProto((prev) => !prev)}
+                  aria-pressed={onlyMotionProto}
+                  className="h-9 px-3.5 rounded-xl text-xs font-semibold bf-tactile border inline-flex items-center gap-1.5 cursor-pointer"
+                  style={{
+                    background: onlyMotionProto
+                      ? 'linear-gradient(135deg, var(--phase-work-from), var(--phase-work-to))'
+                      : 'var(--phase-work-soft)',
+                    borderColor: onlyMotionProto ? 'transparent' : 'var(--phase-work-from)',
+                    color: onlyMotionProto ? '#FFFFFF' : 'var(--phase-work-from)',
+                  }}
+                >
+                  <Sparkles size={13} className="shrink-0" />
+                  <span>Bewegungs-Prototyp ({motionProtoCount})</span>
+                </button>
+              )}
+
               {selectedMuscle && (
                 <button
                   type="button"
@@ -251,6 +281,7 @@ export function CatalogView({
                   onClick={() => {
                     setSelectedMuscle(null);
                     setSelectedCategory('all');
+                    setOnlyMotionProto(false);
                     setSearchQuery('');
                   }}
                   className="h-10 px-4 rounded-xl bf-card bf-tactile text-xs font-semibold cursor-pointer"
@@ -266,6 +297,7 @@ export function CatalogView({
                 const accentFrom = isCalm ? 'var(--phase-stretch-from)' : 'var(--phase-work-from)';
                 const accentSoft = isCalm ? 'var(--phase-stretch-soft)' : 'var(--phase-work-soft)';
                 const showWeights = ex.category === 'kettlebell' || ex.category === 'warmup';
+                const hasMotion = hasMotionPrototype(ex.id);
 
                 return (
                   <button
@@ -283,6 +315,19 @@ export function CatalogView({
                           >
                             {CATEGORY_LABELS_DE[ex.category]}
                           </span>
+                          {hasMotion && (
+                            <span
+                              className="px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 border"
+                              style={{
+                                background: 'var(--surface-subtle)',
+                                borderColor: accentFrom,
+                                color: accentFrom,
+                              }}
+                            >
+                              <Film size={10} className="shrink-0" />
+                              Bewegung
+                            </span>
+                          )}
                           {ex.isUnilateral && (
                             <span className="px-2 py-0.5 rounded-full text-[11px] font-mono-num bg-[var(--surface-subtle)] text-[var(--text-muted)]">
                               L/R
