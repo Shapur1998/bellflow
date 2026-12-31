@@ -281,125 +281,38 @@ body,
   animation: bfAmbientFloatB 16s ease-in-out infinite;
 }
 
-@keyframes bfBorderBreathe {
-  0%,
-  100% {
-    box-shadow:
-      0 18px 42px -20px color-mix(in srgb, var(--glow-from) 40%, transparent),
-      0 0 0 1px color-mix(in srgb, var(--glow-from) 24%, transparent),
-      inset 0 1px 0 rgba(255, 255, 255, 0.55);
-  }
-  50% {
-    box-shadow:
-      0 22px 54px -14px color-mix(in srgb, var(--glow-from) 62%, transparent),
-      0 0 22px -4px color-mix(in srgb, var(--glow-to) 44%, transparent),
-      0 0 0 1.5px color-mix(in srgb, var(--glow-from) 48%, transparent),
-      inset 0 1px 0 rgba(255, 255, 255, 0.75);
-  }
-}
-
-@keyframes bfCountdownGlow {
-  0%,
-  100% {
-    box-shadow:
-      0 20px 50px -14px color-mix(in srgb, var(--glow-from) 65%, transparent),
-      0 0 28px -4px color-mix(in srgb, var(--glow-to) 56%, transparent),
-      0 0 0 2px color-mix(in srgb, var(--glow-from) 65%, transparent);
-  }
-  50% {
-    box-shadow:
-      0 24px 62px -10px color-mix(in srgb, var(--glow-from) 82%, transparent),
-      0 0 38px 0px color-mix(in srgb, var(--glow-to) 72%, transparent),
-      0 0 0 2.5px var(--glow-from);
-  }
-}
-
 .bf-phase-glow-card {
   background: var(--card-surface);
-  border: 1.5px solid color-mix(in srgb, var(--glow-from) 34%, var(--hairline-strong));
+  border: 1.5px solid color-mix(in srgb, var(--glow-from) 38%, var(--hairline-strong));
   box-shadow:
-    0 18px 42px -20px color-mix(in srgb, var(--glow-from) 36%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--glow-to) 16%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    0 14px 34px -20px color-mix(in srgb, var(--glow-from) 34%, transparent),
+    0 4px 16px -8px rgba(26, 25, 23, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
   transition:
-    border-color 360ms ease,
-    box-shadow 420ms ease;
+    border-color 320ms ease,
+    box-shadow 320ms ease;
 }
 
 .bf-phase-glow-card.bf-hero {
   background: var(--hero-surface);
 }
 
-.bf-phase-glow-card.bf-card-breathing {
-  animation: bfBorderBreathe 3.2s ease-in-out infinite;
-}
-
-.bf-phase-glow-card.bf-card-countdown {
-  animation: bfCountdownGlow 0.85s ease-in-out infinite;
-}
-
-@keyframes bfNextReadyPulse {
-  0%,
-  100% {
-    box-shadow:
-      0 14px 36px -14px color-mix(in srgb, var(--glow-from) 46%, transparent),
-      0 0 16px -4px color-mix(in srgb, var(--glow-to) 32%, transparent);
-  }
-  50% {
-    box-shadow:
-      0 18px 44px -10px color-mix(in srgb, var(--glow-from) 72%, transparent),
-      0 0 26px -2px color-mix(in srgb, var(--glow-to) 56%, transparent);
-  }
-}
-
-.bf-next-glow {
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--glow-soft) 72%, var(--canvas-solid)) 0%,
-    var(--card-surface) 45%,
-    color-mix(in srgb, var(--glow-soft) 45%, var(--canvas-solid)) 100%
-  );
-  border: 1.5px solid color-mix(in srgb, var(--glow-from) 48%, var(--hairline-strong));
+.bf-next-card-clean {
+  background: var(--card-surface);
+  border: 1.5px solid color-mix(in srgb, var(--glow-from) 42%, var(--hairline-strong));
   box-shadow:
-    0 14px 34px -16px color-mix(in srgb, var(--glow-from) 44%, transparent),
-    0 0 18px -6px color-mix(in srgb, var(--glow-to) 28%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    0 12px 28px -18px color-mix(in srgb, var(--glow-from) 30%, transparent),
+    0 4px 14px -8px rgba(26, 25, 23, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
   transition:
-    border-color 360ms ease,
-    box-shadow 360ms ease,
+    border-color 320ms ease,
+    box-shadow 320ms ease,
     transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.bf-next-glow.bf-next-ready {
-  animation: bfNextReadyPulse 1s ease-in-out infinite;
-}
-
-@keyframes bfRingRipple {
-  0% {
-    transform: scale(0.92);
-    opacity: 0.45;
-  }
-  70% {
-    transform: scale(1.07);
-    opacity: 0.08;
-  }
-  100% {
-    transform: scale(1.1);
-    opacity: 0;
-  }
-}
-
-.bf-ring-ripple {
-  animation: bfRingRipple 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-.bf-ring-ripple-fast {
-  animation: bfRingRipple 0.95s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 @keyframes bfDigitPop {
   0% {
-    transform: scale(1.1);
+    transform: scale(1.08);
   }
   100% {
     transform: scale(1);
@@ -407,7 +320,7 @@ body,
 }
 
 .bf-digit-pop {
-  animation: bfDigitPop 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: bfDigitPop 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes bfLiveDotPulse {
@@ -417,13 +330,13 @@ body,
     opacity: 1;
   }
   50% {
-    transform: scale(1.38);
-    opacity: 0.55;
+    transform: scale(1.28);
+    opacity: 0.65;
   }
 }
 
 .bf-live-dot {
-  animation: bfLiveDotPulse 1.4s ease-in-out infinite;
+  animation: bfLiveDotPulse 1.8s ease-in-out infinite;
 }
 
 @keyframes bfShimmerSlide {
@@ -765,9 +678,7 @@ body,
   .bf-phase-flash,
   .bf-muscle-path,
   .bf-phase-glow-card,
-  .bf-next-glow,
-  .bf-ring-ripple,
-  .bf-ring-ripple-fast,
+  .bf-next-card-clean,
   .bf-digit-pop,
   .bf-live-dot,
   .bf-progress-shimmer::after {

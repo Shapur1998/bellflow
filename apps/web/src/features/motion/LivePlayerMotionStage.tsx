@@ -64,7 +64,6 @@ export function LivePlayerMotionStage({
   phaseTo,
   phaseSoft,
   isTimerRunning,
-  isCountdown,
   isRestOrPrep,
   isPausedOverlayOpen = false,
   onInspect,
@@ -111,9 +110,7 @@ export function LivePlayerMotionStage({
   if (!stopSpec || frames.length === 0) {
     return (
       <div
-        className={`player-motion-stage bf-phase-glow-card rounded-[1.5rem] p-4 sm:p-5 flex flex-col items-center justify-center text-center gap-3 relative overflow-hidden ${
-          isTimerRunning ? 'bf-card-breathing' : ''
-        } ${isCountdown ? 'bf-card-countdown' : ''}`}
+        className="player-motion-stage bf-phase-glow-card rounded-[1.5rem] p-4 sm:p-5 flex flex-col items-center justify-center text-center gap-3 relative overflow-hidden"
         style={
           {
             '--glow-from': phaseFrom,
@@ -165,7 +162,7 @@ export function LivePlayerMotionStage({
       aria-label={interactive ? `${exerciseName} — Technik-Details öffnen` : exerciseName}
       className={`player-motion-stage bf-phase-glow-card rounded-[1.5rem] relative overflow-hidden flex flex-col min-h-0 ${
         interactive ? 'cursor-pointer bf-tactile' : ''
-      } ${isTimerRunning ? 'bf-card-breathing' : ''} ${isCountdown ? 'bf-card-countdown' : ''}`}
+      }`}
       style={
         {
           '--glow-from': phaseFrom,

@@ -826,8 +826,6 @@ export function WorkoutPlayer({
   const isRunning = effectiveStatus === 'running';
   const isCountdown =
     isRunning && snapshot.segmentRemainingSec > 0 && snapshot.segmentRemainingSec <= 3;
-  const isNextImminent =
-    isRunning && snapshot.segmentRemainingSec > 0 && snapshot.segmentRemainingSec <= 5;
   const nextThumbSrc = getFirstMotionFrameSrc(currentSeg?.nextExercise?.id);
 
   const displayExercise =
@@ -1426,11 +1424,9 @@ export function WorkoutPlayer({
 
         {/* Main stage (adapts seamlessly to Pixel Portrait, Pixel Landscape & Galaxy Tab S10 FE!) */}
         <div className="player-stage">
-          {/* Left Column: Luminous Hero Ring + Bold Block/Round + Countdown + Tablet Controls */}
+          {/* Left Column: Clean Framed Hero Ring + Bold Block/Round + Countdown + Tablet Controls */}
           <section
-            className={`player-left-col bf-hero bf-phase-glow-card rounded-[1.75rem] p-4 sm:p-6 relative overflow-hidden ${
-              isRunning ? 'bf-card-breathing' : ''
-            } ${isCountdown ? 'bf-card-countdown' : ''}`}
+            className="player-left-col bf-hero bf-phase-glow-card rounded-[1.75rem] p-4 sm:p-6 relative overflow-hidden"
             style={
               {
                 '--glow-from': visuals.from,
@@ -1508,27 +1504,13 @@ export function WorkoutPlayer({
 
             {/* Luminous Chronometer SVG Progress Ring */}
             <div className="relative player-ring-box flex items-center justify-center my-auto">
-              {/* Soft breathing halo wave behind ring while running */}
-              {isRunning && (
-                <div
-                  aria-hidden="true"
-                  className={`pointer-events-none absolute inset-2 rounded-full border-2 ${
-                    isCountdown ? 'bf-ring-ripple-fast' : 'bf-ring-ripple'
-                  }`}
-                  style={{
-                    borderColor: visuals.from,
-                    boxShadow: `0 0 36px -4px ${visuals.from}`,
-                  }}
-                />
-              )}
-
               {/* Subtle soft radial ambient core inside ring */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-6 rounded-full"
                 style={{
                   background: `radial-gradient(circle, ${visuals.soft} 0%, transparent 72%)`,
-                  opacity: isRunning ? 0.95 : 0.55,
+                  opacity: isRunning ? 0.78 : 0.45,
                 }}
               />
 
@@ -1839,15 +1821,13 @@ export function WorkoutPlayer({
               onInspect={displayExercise ? () => openExercisePeek(displayExercise.id) : undefined}
             />
 
-            {/* Prominent Glowing "ALS NÄCHSTES" Preview Card */}
+            {/* Clean Bright "ALS NÄCHSTES" Preview Card */}
             {currentSeg?.nextExercise ? (
               <button
                 type="button"
                 onClick={() => openExercisePeek(currentSeg.nextExercise!.id)}
                 aria-label={`Als Nächstes: ${currentSeg.nextExercise.nameDe} — Technik kurz ansehen`}
-                className={`player-next-card bf-next-glow bf-tactile rounded-2xl px-4 py-3 w-full max-w-full min-w-0 text-left flex items-center justify-between gap-3 cursor-pointer overflow-hidden relative ${
-                  isNextImminent ? 'bf-next-ready' : ''
-                }`}
+                className="player-next-card bf-next-card-clean bf-tactile rounded-2xl px-4 py-3 w-full max-w-full min-w-0 text-left flex items-center justify-between gap-3 cursor-pointer overflow-hidden"
                 style={
                   {
                     '--glow-from': visuals.from,
@@ -1856,22 +1836,12 @@ export function WorkoutPlayer({
                   } as React.CSSProperties
                 }
               >
-                {/* Luminous left vertical edge accent */}
-                <span
-                  aria-hidden="true"
-                  className="absolute left-0 top-2 bottom-2 w-1.5 rounded-r-full"
-                  style={{
-                    background: `linear-gradient(180deg, ${visuals.from}, ${visuals.to})`,
-                    boxShadow: `0 0 12px ${visuals.from}`,
-                  }}
-                />
-
-                <div className="flex items-center gap-3 min-w-0 pl-1.5">
+                <div className="flex items-center gap-3 min-w-0">
                   {nextThumbSrc && (
                     <div
-                      className="h-11 w-11 sm:h-12 sm:w-12 rounded-xl overflow-hidden border shrink-0 flex items-center justify-center p-0.5"
+                      className="h-12 w-12 sm:h-13 sm:w-13 rounded-xl overflow-hidden border shrink-0 flex items-center justify-center p-1"
                       style={{
-                        background: '#F4EFE8',
+                        background: '#FAF6F0',
                         borderColor: 'var(--hairline-strong)',
                       }}
                     >
@@ -1884,12 +1854,15 @@ export function WorkoutPlayer({
                       />
                     </div>
                   )}
-                  <div className="min-w-0">
+                  <div className="min-w-0 space-y-0.5">
                     <span
-                      className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-extrabold uppercase tracking-widest"
-                      style={{ color: visuals.from }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold uppercase tracking-wider"
+                      style={{
+                        background: visuals.soft,
+                        color: visuals.from,
+                      }}
                     >
-                      <ArrowRight size={12} strokeWidth={2.75} />
+                      <ArrowRight size={11} strokeWidth={2.5} />
                       Als Nächstes
                     </span>
                     <span className="font-display text-xl sm:text-2xl lg:text-3xl font-bold tracking-wide text-[var(--text-primary)] truncate block leading-tight">
@@ -1900,9 +1873,9 @@ export function WorkoutPlayer({
 
                 <div className="flex items-center gap-2 shrink-0">
                   <span
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-mono-num text-xs sm:text-sm font-bold border"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-mono-num text-xs sm:text-sm font-bold border"
                     style={{
-                      background: 'var(--surface-subtle-hover)',
+                      background: 'var(--surface-subtle)',
                       borderColor: 'var(--hairline-strong)',
                       color: 'var(--text-primary)',
                     }}
@@ -1916,7 +1889,7 @@ export function WorkoutPlayer({
               </button>
             ) : (
               <div
-                className="player-next-card bf-next-glow rounded-2xl px-4 py-3 flex items-center justify-between gap-3 relative overflow-hidden"
+                className="player-next-card bf-next-card-clean rounded-2xl px-4 py-3 flex items-center justify-between gap-3 overflow-hidden"
                 style={
                   {
                     '--glow-from': visuals.from,
@@ -1925,19 +1898,15 @@ export function WorkoutPlayer({
                   } as React.CSSProperties
                 }
               >
-                <span
-                  aria-hidden="true"
-                  className="absolute left-0 top-2 bottom-2 w-1.5 rounded-r-full"
-                  style={{
-                    background: `linear-gradient(180deg, ${visuals.from}, ${visuals.to})`,
-                  }}
-                />
-                <div className="min-w-0 pl-1.5">
+                <div className="min-w-0 space-y-0.5">
                   <span
-                    className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-extrabold uppercase tracking-widest"
-                    style={{ color: visuals.from }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold uppercase tracking-wider"
+                    style={{
+                      background: visuals.soft,
+                      color: visuals.from,
+                    }}
                   >
-                    <ArrowRight size={12} strokeWidth={2.75} />
+                    <ArrowRight size={11} strokeWidth={2.5} />
                     Als Nächstes
                   </span>
                   <span className="font-display text-xl sm:text-2xl lg:text-3xl font-bold tracking-wide text-[var(--text-primary)] truncate block leading-tight">
@@ -1945,9 +1914,9 @@ export function WorkoutPlayer({
                   </span>
                 </div>
                 <span
-                  className="font-mono-num text-xs sm:text-sm font-bold px-2.5 py-1 rounded-full border shrink-0"
+                  className="font-mono-num text-xs sm:text-sm font-bold px-3 py-1 rounded-full border shrink-0"
                   style={{
-                    background: 'var(--surface-subtle-hover)',
+                    background: 'var(--surface-subtle)',
                     borderColor: 'var(--hairline-strong)',
                     color: 'var(--text-primary)',
                   }}
