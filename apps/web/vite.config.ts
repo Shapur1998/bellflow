@@ -43,8 +43,24 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallbackDenylist: [/^\/api\//, /^\/robots\.txt$/],
+        runtimeCaching: [
+          {
+            urlPattern: /\/exercises\/.*\.webp$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'bellflow-exercise-frames',
+              expiration: {
+                maxEntries: 200,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+        ],
       },
     }),
   ],

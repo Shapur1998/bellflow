@@ -25,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { ExerciseMotionStage, hasMotionPrototype } from '../motion/ExerciseMotionStage';
+import { ExerciseMotionStage, hasStopMotion } from '../motion/ExerciseMotionStage';
 import { AnatomicalMuscleMap } from './AnatomicalMuscleMap';
 
 interface ExerciseDetailSheetProps {
@@ -71,7 +71,7 @@ export function ExerciseDetailSheet({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const hasMotion = hasMotionPrototype(exercise.id);
+  const hasMotion = hasStopMotion(exercise.id);
   const [visualTab, setVisualTab] = useState<'motion' | 'muscles'>('motion');
 
   useEffect(() => {
@@ -343,10 +343,10 @@ export function ExerciseDetailSheet({
           </div>
         </div>
 
-        {/* Top Overview: Motion Prototype Showcase (for 5 prototype exercises) OR Classic Muscle Map Layout */}
+        {/* Top Overview: Stop-Motion Stage OR Muscle Map Layout for custom exercises */}
         {hasMotion ? (
           <div className="grid grid-cols-1 md:grid-cols-[1.2fr_0.8fr] gap-4 items-start">
-            {/* Left Primary Visual Column: Immediate Motion Stage on Mobile & Tablet + 1-Tap Muscle Map Tab */}
+            {/* Left Primary Visual Column: Immediate Stop-Motion Stage + 1-Tap Muscle Map Tab */}
             <div className="space-y-2.5 min-w-0">
               <div
                 role="tablist"
@@ -369,7 +369,7 @@ export function ExerciseDetailSheet({
                   }}
                 >
                   <Film size={14} />
-                  <span>Bewegung (A/B)</span>
+                  <span>Bewegung</span>
                 </button>
                 <button
                   type="button"

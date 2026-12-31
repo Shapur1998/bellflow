@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { MUSCLE_IDS } from '@bellflow/core';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -226,6 +229,42 @@ describe('BellFlow API Security & Auth', () => {
       payload: { username: 'haushalt', password: 'wrong-password' },
     });
     expect(blocked.statusCode).toBe(429);
+  });
+
+  it('exempts static exercise WebP GETs from rate-limiting and sets 7-day Cache-Control while keeping /api/* rate-limited', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bellflow-static-'));
+    try {
+      const exDir = path.join(tmpDir, 'exercises', 'kettlebell-swing');
+      fs.mkdirSync(exDir, { recursive: true });
+      fs.writeFileSync(path.join(exDir, 'frame-1.webp'), Buffer.from('RIFF\x00\x00\x00\x00WEBP'));
+
+      current = await buildApp({
+        nodeEnv: 'test',
+        isProduction: false,
+        dbPath: ':memory:',
+        staticDir: tmpDir,
+        appOrigin: 'https://bellflow.example.com',
+        householdUser: 'haushalt',
+        initialPassword: 'SuperSecure-TestPassword-2026!',
+      });
+
+      const webpRes = await current.app.inject({
+        method: 'GET',
+        url: '/exercises/kettlebell-swing/frame-1.webp',
+      });
+      expect(webpRes.statusCode).toBe(200);
+      expect(webpRes.headers['cache-control']).toBe('public, max-age=604800');
+      expect(webpRes.headers['x-ratelimit-limit']).toBeUndefined();
+
+      const apiRes = await current.app.inject({
+        method: 'GET',
+        url: '/api/health',
+      });
+      expect(apiRes.statusCode).toBe(200);
+      expect(apiRes.headers['x-ratelimit-limit']).toBe('180');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 

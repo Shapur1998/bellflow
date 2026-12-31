@@ -1,5 +1,4 @@
 export type BreathCue = 'in' | 'out' | 'hold';
-export type MotionMode = 'stopmotion' | 'kinematic';
 
 export interface MotionPhaseMeta {
   index: number;
@@ -18,10 +17,4 @@ export interface StopMotionExerciseSpec {
   slug: string;
   accentTone: 'work' | 'stretch';
   frames: StopMotionFrame[];
-}
-
-export interface KinematicExerciseMeta {
-  exerciseId: string;
-  accentTone: 'work' | 'stretch';
-  phases: MotionPhaseMeta[];
 }

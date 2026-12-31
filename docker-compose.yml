@@ -32,8 +32,8 @@ services:
       - traefik.http.routers.bellflow.tls=true
       - traefik.http.routers.bellflow.tls.certresolver=mytlschallenge
       - traefik.http.routers.bellflow.middlewares=bellflow-ratelimit@docker
-      - traefik.http.middlewares.bellflow-ratelimit.ratelimit.average=60
-      - traefik.http.middlewares.bellflow-ratelimit.ratelimit.burst=120
+      - traefik.http.middlewares.bellflow-ratelimit.ratelimit.average=150
+      - traefik.http.middlewares.bellflow-ratelimit.ratelimit.burst=450
       - traefik.http.services.bellflow.loadbalancer.server.port=3000
     security_opt:
       - no-new-privileges:true

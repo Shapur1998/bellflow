@@ -124,6 +124,13 @@ export async function registerSecurityPlugins(
     global: true,
     max: 180,
     timeWindow: '1 minute',
+    allowList: (req) => {
+      const method = req.method.toUpperCase();
+      return (
+        (method === 'GET' || method === 'HEAD') &&
+        !normalizePathname(req.url).startsWith('/api/')
+      );
+    },
     errorResponseBuilder: () => ({
       statusCode: 429,
       error: 'Zu viele Anfragen. Bitte kurz warten.',
