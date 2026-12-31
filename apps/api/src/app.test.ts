@@ -14,7 +14,7 @@ import {
   profiles,
   workouts,
 } from './db/schema.js';
-import { ensureSeedData, STARTER_EXERCISES } from './db/seed.js';
+import { ensureSeedData, PRESET_WORKOUTS, STARTER_EXERCISES } from './db/seed.js';
 
 let current: BuiltApp | null = null;
 
@@ -141,7 +141,7 @@ describe('BellFlow API Security & Auth', () => {
     expect(boot.statusCode).toBe(200);
     const data = boot.json();
     expect(data.profiles).toHaveLength(2);
-    expect(data.workouts).toHaveLength(6);
+    expect(data.workouts).toHaveLength(PRESET_WORKOUTS.length);
     expect(data.exercises).toHaveLength(28);
 
     // Every canonical muscle group must be represented in the starter catalog
@@ -506,7 +506,7 @@ describe('BellFlow Exercises, Personal Weights & Non-Destructive Seed Migration'
       const firstRun = await ensureSeedData(handle.db, config);
       expect(firstRun.createdAccount).toBe(false);
       expect(firstRun.addedExercises).toBe(STARTER_EXERCISES.length - 3);
-      expect(firstRun.addedWorkouts).toBe(6);
+      expect(firstRun.addedWorkouts).toBe(PRESET_WORKOUTS.length);
 
       // Verify existing user data is 100% untouched
       const [acct] = await handle.db.select().from(authAccounts);
@@ -528,7 +528,7 @@ describe('BellFlow Exercises, Personal Weights & Non-Destructive Seed Migration'
       expect(allEx).toHaveLength(STARTER_EXERCISES.length + 1);
 
       const allWk = await handle.db.select().from(workouts);
-      expect(allWk).toHaveLength(6);
+      expect(allWk).toHaveLength(PRESET_WORKOUTS.length);
 
       // Second run is a clean no-op
       const secondRun = await ensureSeedData(handle.db, config);
@@ -591,7 +591,7 @@ describe('BellFlow Etappe 4: Workout Builder CRUD & Workout Logs', () => {
     });
     expect(listRes.statusCode).toBe(200);
     const initialWorkouts = listRes.json();
-    expect(initialWorkouts).toHaveLength(6);
+    expect(initialWorkouts).toHaveLength(PRESET_WORKOUTS.length);
     const presetWorkout = initialWorkouts.find(
       (w: { isPreset: boolean; isFavorite: boolean }) => w.isPreset && !w.isFavorite,
     );

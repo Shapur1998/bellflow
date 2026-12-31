@@ -1,4 +1,6 @@
 import {
+  CATEGORY_LABELS_DE,
+  DIFFICULTY_LABELS_DE,
   KETTLEBELL_WEIGHT_STEPS,
   MUSCLE_LABELS_DE,
   createTimerState,
@@ -33,6 +35,8 @@ import {
   Check,
   CloudOff,
   Dumbbell,
+  ExternalLink,
+  Eye,
   MessageSquare,
   Minus,
   Pause,
@@ -47,9 +51,11 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wind,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ExerciseMotionStage, hasStopMotion } from '../motion/ExerciseMotionStage';
 import { audioEngine } from './audio';
 import { useScreenWakeLock } from './wakeLock';
 
@@ -211,6 +217,8 @@ export function WorkoutPlayer({
     exerciseId: string;
     exerciseName: string;
   } | null>(null);
+  const [peekExerciseId, setPeekExerciseId] = useState<string | null>(null);
+  const [peekPausedTimer, setPeekPausedTimer] = useState(false);
 
   // Auto-log & Completion feedback state
   const [logState, setLogState] = useState<LogSaveState>('idle');
@@ -262,6 +270,8 @@ export function WorkoutPlayer({
     audioEngine.cancelSpeech();
     setClockState(resetTimerState());
     setNowMs(performance.now());
+    setPeekExerciseId(null);
+    setPeekPausedTimer(false);
     prevSnapshotRef.current = null;
     lastAnnouncedSegRef.current = -1;
     resetSessionTracking();
@@ -324,6 +334,34 @@ export function WorkoutPlayer({
       startTimer();
     }
   }, [effectiveStatus, pauseTimer, startTimer]);
+
+  const peekExercise = useMemo(
+    () => (peekExerciseId ? allExercises.find((e) => e.id === peekExerciseId) ?? null : null),
+    [allExercises, peekExerciseId],
+  );
+
+  const openExercisePeek = useCallback(
+    (exerciseId: string) => {
+      if (!allExercises.some((e) => e.id === exerciseId)) return;
+      if (effectiveStatus === 'running') {
+        pauseTimer();
+        setPeekPausedTimer(true);
+      } else {
+        setPeekPausedTimer(false);
+      }
+      setPeekExerciseId(exerciseId);
+    },
+    [allExercises, effectiveStatus, pauseTimer],
+  );
+
+  const closeExercisePeek = useCallback(() => {
+    const shouldResume = peekPausedTimer;
+    setPeekExerciseId(null);
+    setPeekPausedTimer(false);
+    if (shouldResume) {
+      startTimer();
+    }
+  }, [peekPausedTimer, startTimer]);
 
   const jumpToSegment = useCallback(
     (targetIdx: number) => {
@@ -440,10 +478,24 @@ export function WorkoutPlayer({
     }
   }, [snapshot, audioMode]);
 
-  // Ergonomic keyboard shortcuts on Tablet/Desktop (Space = Play/Pause, Arrows = Skip)
+  // Ergonomic keyboard shortcuts on Tablet/Desktop (Space = Play/Pause, Arrows = Skip, Esc = Close sheets)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (editingWeight || effectiveStatus === 'finished') return;
+      if (peekExerciseId) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          closeExercisePeek();
+        }
+        return;
+      }
+      if (editingWeight) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setEditingWeight(null);
+        }
+        return;
+      }
+      if (effectiveStatus === 'finished') return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
@@ -460,7 +512,15 @@ export function WorkoutPlayer({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editingWeight, effectiveStatus, togglePlayPause, jumpToSegment, snapshot.segmentIndex]);
+  }, [
+    peekExerciseId,
+    closeExercisePeek,
+    editingWeight,
+    effectiveStatus,
+    togglePlayPause,
+    jumpToSegment,
+    snapshot.segmentIndex,
+  ]);
 
   const getWeight = useCallback(
     (profileId: string, exerciseId: string) => {
@@ -1372,79 +1432,118 @@ export function WorkoutPlayer({
 
           {/* Right Column: Current Exercise, 5-Word Cue, Partner Weights, Next Preview & Phone Landscape Controls */}
           <section className="player-right-col min-w-0">
-            {/* Active Exercise Card */}
-            <div className="player-exercise-card bf-card rounded-[1.5rem] p-4 sm:p-5 lg:p-6">
-              <div className="flex items-center justify-between gap-2 mb-1 min-w-0">
-                {currentSeg?.activePartnerName ? (
-                  <span
-                    className="inline-flex items-center gap-1.5 px-3 py-0.5 sm:py-1 rounded-full text-xs sm:text-sm lg:text-base font-bold tracking-wide truncate max-w-full"
-                    style={
-                      currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
-                        ? {
-                            background: `linear-gradient(135deg, ${visuals.from}, ${visuals.to})`,
-                            color: '#FFFFFF',
-                            boxShadow: `0 6px 16px -6px ${visuals.from}`,
-                          }
-                        : {
-                            background: visuals.soft,
-                            color: visuals.from,
-                            border: `1.5px solid ${visuals.from}`,
-                          }
-                    }
-                  >
+            {/* Active Exercise Card (tappable to quickly peek at Stop-Motion & technique cues) */}
+            {displayExercise ? (
+              <button
+                type="button"
+                onClick={() => openExercisePeek(displayExercise.id)}
+                aria-label={`${displayExercise.nameDe} — Technik und Bewegung kurz ansehen`}
+                className="player-exercise-card bf-card bf-tactile rounded-[1.5rem] p-4 sm:p-5 lg:p-6 w-full text-left cursor-pointer group"
+              >
+                <div className="flex items-center justify-between gap-2 mb-1 min-w-0">
+                  {currentSeg?.activePartnerName ? (
                     <span
-                      className="h-2 w-2 rounded-full shrink-0"
-                      style={{
-                        background:
-                          currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
-                            ? '#FFFFFF'
-                            : visuals.from,
-                      }}
-                    />
-                    <span className="truncate">
-                      {currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
-                        ? `Jetzt dran: ${currentSeg.activePartnerName}`
-                        : `Gleich dran: ${currentSeg.activePartnerName}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-0.5 sm:py-1 rounded-full text-xs sm:text-sm lg:text-base font-bold tracking-wide truncate max-w-full"
+                      style={
+                        currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
+                          ? {
+                              background: `linear-gradient(135deg, ${visuals.from}, ${visuals.to})`,
+                              color: '#FFFFFF',
+                              boxShadow: `0 6px 16px -6px ${visuals.from}`,
+                            }
+                          : {
+                              background: visuals.soft,
+                              color: visuals.from,
+                              border: `1.5px solid ${visuals.from}`,
+                            }
+                      }
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{
+                          background:
+                            currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
+                              ? '#FFFFFF'
+                              : visuals.from,
+                        }}
+                      />
+                      <span className="truncate">
+                        {currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
+                          ? `Jetzt dran: ${currentSeg.activePartnerName}`
+                          : `Gleich dran: ${currentSeg.activePartnerName}`}
+                      </span>
                     </span>
-                  </span>
-                ) : (
-                  <p className="micro-label truncate">
-                    {isRestLike ? 'Gleich geht’s weiter mit' : currentSeg?.blockTitle ?? 'Übung'}
-                  </p>
-                )}
-                {currentSeg?.targetReps && (
-                  <span
-                    className="font-mono-num text-xs font-semibold px-2.5 py-0.5 rounded-full shrink-0"
-                    style={{ background: visuals.soft, color: visuals.from }}
-                  >
-                    {currentSeg.targetReps}
-                  </span>
-                )}
-              </div>
+                  ) : (
+                    <p className="micro-label truncate">
+                      {isRestLike ? 'Gleich geht’s weiter mit' : currentSeg?.blockTitle ?? 'Übung'}
+                    </p>
+                  )}
 
-              <h2 className="player-exercise-title font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-wide leading-tight truncate">
-                {displayExercise ? displayExercise.nameDe : currentSeg?.blockTitle ?? title}
-              </h2>
-              {displayExercise && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {currentSeg?.targetReps && (
+                      <span
+                        className="font-mono-num text-xs font-semibold px-2.5 py-0.5 rounded-full"
+                        style={{ background: visuals.soft, color: visuals.from }}
+                      >
+                        {currentSeg.targetReps}
+                      </span>
+                    )}
+                    <span
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border transition-colors"
+                      style={{
+                        background: 'var(--surface-subtle)',
+                        borderColor: 'var(--hairline)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <Eye size={12} />
+                      <span>Technik</span>
+                    </span>
+                  </div>
+                </div>
+
+                <h2 className="player-exercise-title font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-wide leading-tight truncate">
+                  {displayExercise.nameDe}
+                </h2>
                 <p className="player-exercise-cue text-sm sm:text-base lg:text-lg text-[var(--text-secondary)] mt-1 leading-snug">
                   {displayExercise.shortCue}
                 </p>
-              )}
 
-              {/* Muscle tags (readable from 3–4 m, hidden only on ultra-tight phone landscape) */}
-              {displayExercise && displayExercise.primaryMuscles.length > 0 && (
-                <div className="player-muscle-tags flex flex-wrap gap-1.5 mt-3">
-                  {displayExercise.primaryMuscles.map((m) => (
+                {/* Muscle tags (readable from 3–4 m, hidden only on ultra-tight phone landscape) */}
+                {displayExercise.primaryMuscles.length > 0 && (
+                  <div className="player-muscle-tags flex flex-wrap gap-1.5 mt-3">
+                    {displayExercise.primaryMuscles.map((m) => (
+                      <span
+                        key={m}
+                        className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--surface-subtle)] text-[var(--text-secondary)] border border-[var(--hairline)]"
+                      >
+                        {MUSCLE_LABELS_DE[m] ?? m}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </button>
+            ) : (
+              <div className="player-exercise-card bf-card rounded-[1.5rem] p-4 sm:p-5 lg:p-6">
+                <div className="flex items-center justify-between gap-2 mb-1 min-w-0">
+                  <p className="micro-label truncate">
+                    {isRestLike ? 'Gleich geht’s weiter mit' : currentSeg?.blockTitle ?? 'Übung'}
+                  </p>
+                  {currentSeg?.targetReps && (
                     <span
-                      key={m}
-                      className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--surface-subtle)] text-[var(--text-secondary)] border border-[var(--hairline)]"
+                      className="font-mono-num text-xs font-semibold px-2.5 py-0.5 rounded-full shrink-0"
+                      style={{ background: visuals.soft, color: visuals.from }}
                     >
-                      {MUSCLE_LABELS_DE[m] ?? m}
+                      {currentSeg.targetReps}
                     </span>
-                  ))}
+                  )}
                 </div>
-              )}
-            </div>
+
+                <h2 className="player-exercise-title font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-wide leading-tight truncate">
+                  {currentSeg?.blockTitle ?? title}
+                </h2>
+              </div>
+            )}
 
             {/* Partner / Solo Weights (big, scannable & tappable to adjust live!) */}
             {displayExercise &&
@@ -1517,18 +1616,40 @@ export function WorkoutPlayer({
                 </div>
               )}
 
-            {/* Next Preview */}
-            <div className="player-next-card bf-card rounded-2xl px-4 py-2.5 sm:py-3 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <span className="micro-label block">Als Nächstes</span>
-                <span className="text-sm sm:text-base font-medium truncate block">
-                  {currentSeg?.nextLabel ?? 'Geschafft'}
+            {/* Next Preview (tappable when a next exercise exists so you can peek during rest) */}
+            {currentSeg?.nextExercise ? (
+              <button
+                type="button"
+                onClick={() => openExercisePeek(currentSeg.nextExercise!.id)}
+                aria-label={`Als Nächstes: ${currentSeg.nextExercise.nameDe} — Technik kurz ansehen`}
+                className="player-next-card bf-card bf-tactile rounded-2xl px-4 py-2.5 sm:py-3 w-full text-left flex items-center justify-between gap-3 cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <span className="micro-label block">Als Nächstes</span>
+                  <span className="text-sm sm:text-base font-medium truncate block">
+                    {currentSeg.nextLabel ?? currentSeg.nextExercise.nameDe}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 text-[var(--text-muted)]">
+                  <Eye size={14} />
+                  <span className="font-mono-num text-xs">
+                    {currentSeg.index + 1}/{timeline.segments.length}
+                  </span>
+                </div>
+              </button>
+            ) : (
+              <div className="player-next-card bf-card rounded-2xl px-4 py-2.5 sm:py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <span className="micro-label block">Als Nächstes</span>
+                  <span className="text-sm sm:text-base font-medium truncate block">
+                    {currentSeg?.nextLabel ?? 'Geschafft'}
+                  </span>
+                </div>
+                <span className="font-mono-num text-xs text-[var(--text-muted)] shrink-0">
+                  {currentSeg ? `${currentSeg.index + 1}/${timeline.segments.length}` : ''}
                 </span>
               </div>
-              <span className="font-mono-num text-xs text-[var(--text-muted)] shrink-0">
-                {currentSeg ? `${currentSeg.index + 1}/${timeline.segments.length}` : ''}
-              </span>
-            </div>
+            )}
 
             {/* Phone Landscape Controls (in Right Column so Left Ring stays spacious!) */}
             <div className="player-landscape-controls justify-start pt-0.5">
@@ -1664,6 +1785,198 @@ export function WorkoutPlayer({
           </div>
         </div>
       )}
+
+      {/* Quick In-Player Exercise Peek Sheet (Auto-pauses running timer, resumes on close) */}
+      {peekExercise && (() => {
+        const isStretchPeek =
+          peekExercise.category === 'stretching' || peekExercise.category === 'yoga';
+        const peekAccentFrom = isStretchPeek
+          ? 'var(--phase-stretch-from)'
+          : 'var(--phase-work-from)';
+        const peekAccentTo = isStretchPeek
+          ? 'var(--phase-stretch-to)'
+          : 'var(--phase-work-to)';
+        const peekAccentSoft = isStretchPeek
+          ? 'var(--phase-stretch-soft)'
+          : 'var(--phase-work-soft)';
+        let safeVideoUrl: string | null = null;
+        if (peekExercise.mediaUrl) {
+          try {
+            const parsed = new URL(peekExercise.mediaUrl);
+            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+              safeVideoUrl = parsed.toString();
+            }
+          } catch {
+            safeVideoUrl = null;
+          }
+        }
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-3"
+            onClick={closeExercisePeek}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Technik-Kurzansicht: ${peekExercise.nameDe}`}
+          >
+            <div
+              className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bf-hero rounded-[1.75rem] p-5 sm:p-6 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
+                      style={{ background: peekAccentSoft, color: peekAccentFrom }}
+                    >
+                      {CATEGORY_LABELS_DE[peekExercise.category]}
+                    </span>
+                    <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--surface-subtle)] text-[var(--text-secondary)] border border-[var(--hairline)]">
+                      {DIFFICULTY_LABELS_DE[peekExercise.difficulty]}
+                    </span>
+                    {peekExercise.isUnilateral && (
+                      <span
+                        className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
+                        style={{
+                          background: 'var(--phase-switch-soft)',
+                          color: 'var(--phase-switch-from)',
+                        }}
+                      >
+                        L/R Einseitig
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="font-display text-2xl sm:text-3xl font-bold tracking-wide leading-tight">
+                    {peekExercise.nameDe}
+                  </h3>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={closeExercisePeek}
+                  className="h-10 w-10 rounded-xl bf-card bf-tactile flex items-center justify-center shrink-0 cursor-pointer"
+                  aria-label="Schließen"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {peekPausedTimer && (
+                <div
+                  className="rounded-xl px-3.5 py-2 text-xs font-semibold flex items-center gap-2 border"
+                  style={{
+                    background: 'var(--phase-rest-soft)',
+                    borderColor: 'var(--phase-rest-from)',
+                    color: 'var(--phase-rest-from)',
+                  }}
+                >
+                  <Pause size={13} fill="currentColor" />
+                  <span>Timer pausiert — läuft beim Schließen direkt weiter.</span>
+                </div>
+              )}
+
+              {hasStopMotion(peekExercise.id) && (
+                <ExerciseMotionStage
+                  exerciseId={peekExercise.id}
+                  accentTone={isStretchPeek ? 'stretch' : 'work'}
+                />
+              )}
+
+              <div
+                className="rounded-2xl px-4 py-3 border text-sm font-medium leading-snug"
+                style={{
+                  background: peekAccentSoft,
+                  borderColor: peekAccentFrom,
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {peekExercise.shortCue}
+              </div>
+
+              {peekExercise.instructions.steps.length > 0 && (
+                <div className="space-y-2">
+                  <p className="micro-label">Ausführung</p>
+                  <ol className="space-y-2">
+                    {peekExercise.instructions.steps.map((step, idx) => (
+                      <li
+                        key={`${peekExercise.id}-step-${idx}`}
+                        className="flex items-start gap-2.5 text-sm text-[var(--text-primary)] leading-relaxed"
+                      >
+                        <span
+                          className="font-mono-num text-[11px] font-bold h-5 w-5 rounded-full flex items-center justify-center shrink-0 mt-0.5"
+                          style={{ background: peekAccentSoft, color: peekAccentFrom }}
+                        >
+                          {idx + 1}
+                        </span>
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+
+              {peekExercise.instructions.breathing && (
+                <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--hairline)] px-4 py-3 flex items-start gap-2.5">
+                  <Wind
+                    size={16}
+                    className="shrink-0 mt-0.5"
+                    style={{ color: 'var(--phase-stretch-from)' }}
+                  />
+                  <div className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+                    <span className="font-semibold text-[var(--text-primary)]">Atmung: </span>
+                    {peekExercise.instructions.breathing}
+                  </div>
+                </div>
+              )}
+
+              {peekExercise.instructions.commonMistakes.length > 0 && (
+                <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--hairline)] px-4 py-3 space-y-1.5">
+                  <p className="micro-label flex items-center gap-1.5">
+                    <AlertTriangle size={12} style={{ color: 'var(--phase-switch-from)' }} />
+                    Darauf achten
+                  </p>
+                  <ul className="space-y-1 text-xs sm:text-sm text-[var(--text-secondary)]">
+                    {peekExercise.instructions.commonMistakes.map((mistake, idx) => (
+                      <li key={`${peekExercise.id}-mistake-${idx}`}>• {mistake}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {safeVideoUrl && (
+                <a
+                  href={safeVideoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full h-11 rounded-xl bf-card bf-tactile px-4 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 text-[var(--text-primary)]"
+                >
+                  <ExternalLink size={15} />
+                  Technik-Video öffnen
+                </a>
+              )}
+
+              <button
+                type="button"
+                onClick={closeExercisePeek}
+                className="w-full h-12 rounded-2xl text-white font-semibold text-sm bf-tactile flex items-center justify-center gap-2 cursor-pointer"
+                style={{
+                  background: `linear-gradient(135deg, ${peekAccentFrom}, ${peekAccentTo})`,
+                }}
+              >
+                {peekPausedTimer ? (
+                  <>
+                    <Play size={16} fill="currentColor" />
+                    Weiter trainieren
+                  </>
+                ) : (
+                  'Schließen'
+                )}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

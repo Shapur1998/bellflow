@@ -60,3 +60,66 @@ export function isCalmWorkout(workout: WorkoutDto): boolean {
   if (first.blockType === 'hold' && workout.blocks.length === 1) return true;
   return workout.blocks.every((b) => b.blockType === 'hold');
 }
+
+export type WorkoutFocusTag =
+  | 'kracher'
+  | 'legs_booty'
+  | 'upper_arms'
+  | 'core'
+  | 'emom'
+  | 'calm';
+
+export function isKracherWorkout(workout: WorkoutDto): boolean {
+  if (isCalmWorkout(workout)) return false;
+  const totalMin = workoutDurationMinutes(workout);
+  const hasHighDensityInterval = workout.blocks.some(
+    (b) =>
+      b.blockType === 'interval' &&
+      b.workSec >= 40 &&
+      b.restSec <= 15 &&
+      b.rounds >= 3,
+  );
+  const hasMultiBlockEmom =
+    workout.blocks.length >= 2 && workout.blocks.some((b) => b.blockType === 'emom');
+  return totalMin >= 17 && (hasHighDensityInterval || hasMultiBlockEmom);
+}
+
+export function getWorkoutFocusTags(workout: WorkoutDto): WorkoutFocusTag[] {
+  const tags = new Set<WorkoutFocusTag>();
+  if (isCalmWorkout(workout)) {
+    tags.add('calm');
+    return Array.from(tags);
+  }
+  if (workout.blocks.some((b) => b.blockType === 'emom')) {
+    tags.add('emom');
+  }
+  if (isKracherWorkout(workout)) {
+    tags.add('kracher');
+  }
+
+  const muscleCounts = new Map<string, number>();
+  for (const blk of workout.blocks) {
+    if (blk.blockType === 'hold') continue;
+    for (const ex of blk.exercises) {
+      for (const m of ex.primaryMuscles) {
+        muscleCounts.set(m, (muscleCounts.get(m) ?? 0) + 2);
+      }
+      for (const m of ex.secondaryMuscles) {
+        muscleCounts.set(m, (muscleCounts.get(m) ?? 0) + 1);
+      }
+    }
+  }
+
+  const score = (keys: string[]) => keys.reduce((sum, k) => sum + (muscleCounts.get(k) ?? 0), 0);
+  const legScore = score(['quads', 'glutes', 'hamstrings']);
+  const upperScore = score(['shoulders', 'upper_back', 'lats', 'chest', 'arms']);
+  const coreScore = score(['core']);
+
+  if (legScore >= 8) tags.add('legs_booty');
+  if (upperScore >= 8) tags.add('upper_arms');
+  if (coreScore >= 6 || /bauch|core|rumpf/i.test(workout.title)) tags.add('core');
+  if (/beine|booty|glute|hüft/i.test(workout.title)) tags.add('legs_booty');
+  if (/oberkörper|arme|schulter|push|pull/i.test(workout.title)) tags.add('upper_arms');
+
+  return Array.from(tags);
+}

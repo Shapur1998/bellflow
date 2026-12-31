@@ -21,11 +21,14 @@ import {
   Trash2,
   User,
   Users,
+  Zap,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ActiveAudience } from '../player/WorkoutPlayer';
 import {
+  getWorkoutFocusTags,
   isCalmWorkout,
+  isKracherWorkout,
   workoutDurationLabel,
   workoutToTimelineBlocks,
 } from './workoutUtils';
@@ -45,6 +48,14 @@ export interface WohnzimmerHubProps {
 }
 
 type FreeTimerMode = 'interval' | 'emom' | 'hold';
+type HubWorkoutFilter =
+  | 'all'
+  | 'favorites'
+  | 'kracher'
+  | 'legs_booty'
+  | 'upper_arms'
+  | 'core'
+  | 'calm';
 
 const FREE_PRESETS: Array<{
   label: string;
@@ -101,13 +112,19 @@ export function WohnzimmerHub({
   const [freeRest, setFreeRest] = useState(20);
   const [freeRounds, setFreeRounds] = useState(10);
   const [freeMode, setFreeMode] = useState<FreeTimerMode>('interval');
+  const [hubFilter, setHubFilter] = useState<HubWorkoutFilter>('all');
   const [confirmDeleteLogId, setConfirmDeleteLogId] = useState<string | null>(null);
   const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
 
-  const sortedWorkouts = useMemo(
-    () => [...workouts].sort((a, b) => Number(b.isFavorite) - Number(a.isFavorite)),
-    [workouts],
-  );
+  const filteredWorkouts = useMemo(() => {
+    return [...workouts]
+      .filter((wk) => {
+        if (hubFilter === 'all') return true;
+        if (hubFilter === 'favorites') return wk.isFavorite;
+        return getWorkoutFocusTags(wk).includes(hubFilter);
+      })
+      .sort((a, b) => Number(b.isFavorite) - Number(a.isFavorite));
+  }, [workouts, hubFilter]);
 
   const { visibleLogs, weekCount, weekMinutes } = useMemo(() => {
     const filtered =
@@ -313,10 +330,76 @@ export function WohnzimmerHub({
           </button>
         </div>
 
+        <div className="flex flex-wrap gap-1.5 px-0.5">
+          {(
+            [
+              { id: 'all', label: 'Alle' },
+              { id: 'favorites', label: 'Favoriten' },
+              { id: 'kracher', label: 'Kracher' },
+              { id: 'legs_booty', label: 'Beine & Booty' },
+              { id: 'upper_arms', label: 'Oberkörper' },
+              { id: 'core', label: 'Bauch' },
+              { id: 'calm', label: 'Dehnen & Yoga' },
+            ] as const
+          ).map((item) => {
+            const active = hubFilter === item.id;
+            const isCalm = item.id === 'calm';
+            const isKracher = item.id === 'kracher';
+            const accentFrom = isCalm
+              ? 'var(--phase-stretch-from)'
+              : isKracher
+                ? 'var(--phase-switch-from)'
+                : 'var(--phase-work-from)';
+            const accentSoft = isCalm
+              ? 'var(--phase-stretch-soft)'
+              : isKracher
+                ? 'var(--phase-switch-soft)'
+                : 'var(--phase-work-soft)';
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setHubFilter(item.id)}
+                className="h-8 px-3 rounded-xl text-xs font-semibold bf-tactile border inline-flex items-center gap-1.5 cursor-pointer"
+                style={{
+                  background: active ? accentSoft : 'var(--surface-subtle)',
+                  borderColor: active ? accentFrom : 'var(--hairline)',
+                  color: active ? accentFrom : 'var(--text-secondary)',
+                }}
+              >
+                {item.id === 'favorites' && (
+                  <Star size={11} fill={active ? 'currentColor' : 'none'} />
+                )}
+                {item.id === 'kracher' && (
+                  <Zap size={11} fill={active ? 'currentColor' : 'none'} />
+                )}
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {filteredWorkouts.length === 0 ? (
+          <div className="bf-card rounded-2xl p-5 text-center space-y-2.5">
+            <p className="text-sm text-[var(--text-secondary)]">
+              {hubFilter === 'favorites'
+                ? 'Noch keine Favoriten markiert — tippe im Workouts-Tab auf den Stern.'
+                : 'Keine Workouts in dieser Auswahl.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => setHubFilter('all')}
+              className="h-9 px-3.5 rounded-xl bf-card bf-tactile text-xs font-semibold cursor-pointer"
+            >
+              Alle Workouts anzeigen
+            </button>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {sortedWorkouts.map((wk) => {
+          {filteredWorkouts.map((wk) => {
             const calm = isCalmWorkout(wk);
             const isEmom = wk.blocks.some((b) => b.blockType === 'emom');
+            const isKracher = isKracherWorkout(wk);
             const accentFrom = calm ? 'var(--phase-stretch-from)' : 'var(--phase-work-from)';
             const accentTo = calm ? 'var(--phase-stretch-to)' : 'var(--phase-work-to)';
             const accentSoft = calm ? 'var(--phase-stretch-soft)' : 'var(--phase-work-soft)';
@@ -331,7 +414,7 @@ export function WohnzimmerHub({
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                       <span
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
                         style={{ background: accentSoft, color: accentFrom }}
@@ -345,6 +428,18 @@ export function WohnzimmerHub({
                         )}
                         {calm ? 'Dehnen & Yoga' : isEmom ? 'EMOM' : 'Kettlebell'}
                       </span>
+                      {isKracher && (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                          style={{
+                            background: 'var(--phase-switch-soft)',
+                            color: 'var(--phase-switch-from)',
+                          }}
+                        >
+                          <Zap size={11} fill="currentColor" />
+                          Kracher
+                        </span>
+                      )}
                       {wk.isFavorite && (
                         <Star
                           size={14}
@@ -394,6 +489,7 @@ export function WohnzimmerHub({
             );
           })}
         </div>
+        )}
       </section>
 
       {/* Free Timer (Zero-Exercise Quick Launch: Interval, EMOM, Hold) */}

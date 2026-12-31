@@ -20,12 +20,15 @@ import {
   Star,
   Timer,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ActiveAudience } from '../player/WorkoutPlayer';
 import {
   formatBlockSummary,
+  getWorkoutFocusTags,
   isCalmWorkout,
+  isKracherWorkout,
   workoutDurationLabel,
   workoutToTimelineBlocks,
 } from './workoutUtils';
@@ -44,7 +47,15 @@ export interface WorkoutsViewProps {
   onToggleFavorite: (workout: WorkoutDto) => Promise<void>;
 }
 
-type WorkoutFilter = 'all' | 'favorites' | 'kettlebell' | 'emom' | 'calm';
+type WorkoutFilter =
+  | 'all'
+  | 'favorites'
+  | 'kracher'
+  | 'legs_booty'
+  | 'upper_arms'
+  | 'core'
+  | 'emom'
+  | 'calm';
 
 export function WorkoutsView({
   workouts,
@@ -76,9 +87,7 @@ export function WorkoutsView({
       .filter((wk) => {
         if (filter === 'all') return true;
         if (filter === 'favorites') return wk.isFavorite;
-        if (filter === 'calm') return isCalmWorkout(wk);
-        if (filter === 'emom') return wk.blocks.some((b) => b.blockType === 'emom');
-        return !isCalmWorkout(wk) && !wk.blocks.some((b) => b.blockType === 'emom');
+        return getWorkoutFocusTags(wk).includes(filter);
       })
       .sort((a, b) => Number(b.isFavorite) - Number(a.isFavorite));
   }, [workouts, filter]);
@@ -179,15 +188,27 @@ export function WorkoutsView({
             [
               { id: 'all', label: 'Alle' },
               { id: 'favorites', label: 'Favoriten' },
-              { id: 'kettlebell', label: 'Kettlebell' },
+              { id: 'kracher', label: 'Kracher' },
+              { id: 'legs_booty', label: 'Beine & Booty' },
+              { id: 'upper_arms', label: 'Oberkörper & Arme' },
+              { id: 'core', label: 'Bauch & Core' },
               { id: 'emom', label: 'EMOM' },
               { id: 'calm', label: 'Dehnen & Yoga' },
             ] as const
           ).map((item) => {
             const active = filter === item.id;
             const isCalm = item.id === 'calm';
-            const accentFrom = isCalm ? 'var(--phase-stretch-from)' : 'var(--phase-work-from)';
-            const accentSoft = isCalm ? 'var(--phase-stretch-soft)' : 'var(--phase-work-soft)';
+            const isKracher = item.id === 'kracher';
+            const accentFrom = isCalm
+              ? 'var(--phase-stretch-from)'
+              : isKracher
+                ? 'var(--phase-switch-from)'
+                : 'var(--phase-work-from)';
+            const accentSoft = isCalm
+              ? 'var(--phase-stretch-soft)'
+              : isKracher
+                ? 'var(--phase-switch-soft)'
+                : 'var(--phase-work-soft)';
             return (
               <button
                 key={item.id}
@@ -202,6 +223,9 @@ export function WorkoutsView({
               >
                 {item.id === 'favorites' && (
                   <Star size={12} fill={active ? 'currentColor' : 'none'} />
+                )}
+                {item.id === 'kracher' && (
+                  <Zap size={12} fill={active ? 'currentColor' : 'none'} />
                 )}
                 {item.label}
               </button>
@@ -251,6 +275,7 @@ export function WorkoutsView({
           {filtered.map((wk) => {
             const calm = isCalmWorkout(wk);
             const isEmom = wk.blocks.some((b) => b.blockType === 'emom');
+            const isKracher = isKracherWorkout(wk);
             const accentFrom = calm ? 'var(--phase-stretch-from)' : 'var(--phase-work-from)';
             const accentTo = calm ? 'var(--phase-stretch-to)' : 'var(--phase-work-to)';
             const accentSoft = calm ? 'var(--phase-stretch-soft)' : 'var(--phase-work-soft)';
@@ -300,6 +325,19 @@ export function WorkoutsView({
                         )}
                         {calm ? 'Dehnen & Yoga' : isEmom ? 'EMOM' : 'Kettlebell'}
                       </span>
+
+                      {isKracher && (
+                        <span
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold"
+                          style={{
+                            background: 'var(--phase-switch-soft)',
+                            color: 'var(--phase-switch-from)',
+                          }}
+                        >
+                          <Zap size={12} fill="currentColor" />
+                          Kracher
+                        </span>
+                      )}
 
                       {!wk.isPreset && (
                         <span
