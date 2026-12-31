@@ -13,6 +13,7 @@ import type {
   WorkoutLogDto,
 } from '@bellflow/core';
 import {
+  Activity,
   BookOpen,
   CloudOff,
   Home,
@@ -28,6 +29,7 @@ import { SettingsSheet } from './features/auth/SettingsSheet';
 import { CatalogView } from './features/catalog/CatalogView';
 import { ExerciseDetailSheet } from './features/catalog/ExerciseDetailSheet';
 import { ExerciseEditorModal } from './features/catalog/ExerciseEditorModal';
+import { HistoryView } from './features/history/HistoryView';
 import { WorkoutPlayer, type ActiveAudience } from './features/player/WorkoutPlayer';
 import { WohnzimmerHub } from './features/workouts/WohnzimmerHub';
 import { WorkoutsView } from './features/workouts/WorkoutsView';
@@ -54,8 +56,17 @@ import { applyThemeToDocument, resolveTheme, type ResolvedTheme } from './shared
 const AUDIENCE_STORAGE_KEY = 'bellflow_device_audience';
 const PARTNER_STYLE_STORAGE_KEY = 'bellflow_device_partner_style';
 const THEME_STORAGE_KEY = 'bellflow_device_theme';
+const INCLUDE_WARMUP_STORAGE_KEY = 'bellflow_device_include_warmup';
 
-type AppTab = 'start' | 'catalog' | 'workouts';
+type AppTab = 'start' | 'catalog' | 'workouts' | 'history';
+
+function loadStoredIncludeWarmup(): boolean {
+  try {
+    return localStorage.getItem(INCLUDE_WARMUP_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function loadStoredAudience(): ActiveAudience {
   try {
@@ -127,6 +138,7 @@ export function App() {
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [audience, setAudience] = useState<ActiveAudience>(loadStoredAudience);
   const [partnerStyle, setPartnerStyle] = useState<PartnerStyle>(loadStoredPartnerStyle);
+  const [includeWarmup, setIncludeWarmup] = useState<boolean>(loadStoredIncludeWarmup);
   const [theme, setTheme] = useState<ResolvedTheme>(loadStoredTheme);
   const [activeTab, setActiveTab] = useState<AppTab>('start');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -339,6 +351,15 @@ export function App() {
     }
   };
 
+  const handleIncludeWarmupChange = (next: boolean) => {
+    setIncludeWarmup(next);
+    try {
+      localStorage.setItem(INCLUDE_WARMUP_STORAGE_KEY, next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  };
+
   const activeProfile: ProfileDto | null = useMemo(() => {
     if (!data || data.profiles.length === 0) return null;
     if (audience.mode === 'solo') {
@@ -531,7 +552,7 @@ export function App() {
       const created = await api.createLog(input);
       updateDataAndPersist((prev) => ({
         ...prev,
-        recentLogs: [created, ...prev.recentLogs.filter((l) => l.id !== created.id)].slice(0, 30),
+        recentLogs: [created, ...prev.recentLogs.filter((l) => l.id !== created.id)].slice(0, 120),
       }));
       setIsOffline(false);
       return { savedOnline: true };
@@ -543,7 +564,7 @@ export function App() {
           ...prev,
           recentLogs: [localDto, ...prev.recentLogs.filter((l) => l.id !== localDto.id)].slice(
             0,
-            30,
+            120,
           ),
         }));
         const count = await enqueueOutboxMutation({ type: 'create_log', input });
@@ -662,6 +683,8 @@ export function App() {
         audience={audience}
         partnerStyle={partnerStyle}
         onPartnerStyleChange={handlePartnerStyleChange}
+        includeWarmup={includeWarmup}
+        onIncludeWarmupChange={handleIncludeWarmupChange}
         profiles={data.profiles}
         weights={data.weights}
         audioMode={activeAudioMode}
@@ -681,6 +704,7 @@ export function App() {
     { id: 'start', label: 'Start', icon: Home },
     { id: 'catalog', label: 'Katalog', icon: BookOpen },
     { id: 'workouts', label: 'Workouts', icon: ListChecks },
+    { id: 'history', label: 'Verlauf', icon: Activity },
   ];
 
   return (
@@ -810,8 +834,10 @@ export function App() {
               exerciseCount={data.exercises.length}
               audience={audience}
               partnerStyle={partnerStyle}
+              includeWarmup={includeWarmup}
               onAudienceChange={handleAudienceChange}
               onPartnerStyleChange={handlePartnerStyleChange}
+              onIncludeWarmupChange={handleIncludeWarmupChange}
               onStartWorkout={(title, blocks, workoutId) => launchSession(title, blocks, workoutId)}
               onDeleteLog={handleDeleteLog}
               onNavigateTab={(tab) => setActiveTab(tab)}
@@ -835,6 +861,8 @@ export function App() {
               profiles={data.profiles}
               weights={data.weights}
               audience={audience}
+              includeWarmup={includeWarmup}
+              onIncludeWarmupChange={handleIncludeWarmupChange}
               onStartWorkout={(title, blocks, workoutId) => launchSession(title, blocks, workoutId)}
               onInspectExercise={(ex) => setInspectedExerciseId(ex.id)}
               onOpenCreateWorkout={() => setWorkoutBuilderState({ open: true, initial: null })}
@@ -842,6 +870,20 @@ export function App() {
               onDuplicateWorkout={handleDuplicateWorkout}
               onDeleteWorkout={handleDeleteWorkout}
               onToggleFavorite={handleToggleFavorite}
+            />
+          )}
+
+          {activeTab === 'history' && (
+            <HistoryView
+              profiles={data.profiles}
+              exercises={data.exercises}
+              workouts={data.workouts}
+              logs={data.recentLogs ?? []}
+              audience={audience}
+              onAudienceChange={handleAudienceChange}
+              onStartWorkout={(title, blocks, workoutId) => launchSession(title, blocks, workoutId)}
+              onUpdateLog={handleUpdateLog}
+              onDeleteLog={handleDeleteLog}
             />
           )}
         </main>
@@ -852,7 +894,7 @@ export function App() {
         aria-label="Mobile Navigation"
         className="md:hidden fixed bottom-0 inset-x-0 z-40 bf-nav-bar safe-bottom-nav pt-1.5"
       >
-        <div className="max-w-md mx-auto grid grid-cols-3 gap-1.5">
+        <div className="max-w-md mx-auto grid grid-cols-4 gap-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;

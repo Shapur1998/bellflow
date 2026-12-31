@@ -41,7 +41,7 @@ export async function registerBootstrapRoutes(
     }));
 
     const mappedWorkouts = await loadWorkoutsWithBlocks(db);
-    const recentLogs = await loadRecentLogs(db, 30);
+    const recentLogs = await loadRecentLogs(db, 120);
 
     return {
       profiles: mappedProfiles,

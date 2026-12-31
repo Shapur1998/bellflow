@@ -33,6 +33,9 @@
   --muscle-hover-fill: rgba(234, 88, 12, 0.28);
   --muscle-secondary-fill: rgba(245, 158, 11, 0.44);
   --muscle-secondary-stretch-fill: rgba(45, 212, 191, 0.40);
+  --heatmap-level-1: rgba(245, 158, 11, 0.42);
+  --heatmap-level-2: rgba(234, 88, 12, 0.72);
+  --heatmap-level-3: #C2410C;
 
   /* Phase tokens — Light 1a Warm Airy */
   --phase-work-from: #EA580C;
@@ -89,6 +92,9 @@
   --muscle-hover-fill: rgba(249, 115, 22, 0.36);
   --muscle-secondary-fill: rgba(251, 191, 36, 0.40);
   --muscle-secondary-stretch-fill: rgba(52, 211, 153, 0.36);
+  --heatmap-level-1: rgba(251, 191, 36, 0.38);
+  --heatmap-level-2: rgba(249, 115, 22, 0.74);
+  --heatmap-level-3: #EA580C;
 
   /* Phase tokens — Dark 3 Atelier Dusk */
   --phase-work-from: #F97316;
@@ -439,36 +445,72 @@ body,
 
 /* 3. Galaxy Tab S10 FE & Desktop Living-Room 2-Column Dashboard */
 @media (min-width: 900px) and (min-height: 541px) {
+  .safe-player-shell {
+    padding-top: max(1rem, env(safe-area-inset-top));
+    padding-bottom: max(1.1rem, env(safe-area-inset-bottom));
+    padding-left: max(1.5rem, env(safe-area-inset-left));
+    padding-right: max(1.5rem, env(safe-area-inset-right));
+  }
+
   .player-grid {
     grid-template-rows: auto 1fr;
-    gap: 1.25rem;
+    gap: 1.15rem;
   }
 
   .player-stage {
     display: grid;
-    grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.92fr);
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
     align-items: stretch;
-    gap: 2rem;
+    gap: 1.5rem;
   }
 
   .player-left-col {
     justify-content: space-between;
-    padding: 1.75rem;
+    padding: 1.5rem 1.75rem;
     border-radius: 2rem;
   }
 
   .player-right-col {
     justify-content: space-between;
-    gap: 1.15rem;
+    gap: 1rem;
+  }
+
+  .player-exercise-card {
+    padding: 1.5rem 1.75rem !important;
+    border-radius: 1.75rem !important;
+  }
+
+  .player-exercise-title {
+    font-size: clamp(2.25rem, 3.8vw, 3.35rem) !important;
+    line-height: 1.06 !important;
+  }
+
+  .player-exercise-cue {
+    font-size: clamp(1rem, 1.45vw, 1.25rem) !important;
+    line-height: 1.35 !important;
+  }
+
+  .player-weight-btn {
+    padding: 1rem 1.25rem !important;
+    border-radius: 1.35rem !important;
+  }
+
+  .player-weight-val {
+    font-size: clamp(1.65rem, 2.5vw, 2.25rem) !important;
+  }
+
+  .player-next-card {
+    padding: 0.9rem 1.25rem !important;
+    border-radius: 1.35rem !important;
   }
 
   .player-ring-box {
-    width: min(44dvh, 390px);
-    height: min(44dvh, 390px);
+    width: min(44dvh, 360px);
+    height: min(44dvh, 360px);
   }
 
   .player-countdown-digits {
-    font-size: clamp(5.8rem, 11dvh, 8.6rem);
+    font-size: clamp(5.2rem, 11.2dvh, 8.2rem);
   }
 
   .player-portrait-controls,
@@ -478,6 +520,17 @@ body,
 
   .player-tablet-controls {
     display: flex;
+  }
+}
+
+@media (min-width: 1200px) and (min-height: 680px) {
+  .player-stage {
+    gap: 2rem;
+  }
+
+  .player-ring-box {
+    width: min(46dvh, 390px);
+    height: min(46dvh, 390px);
   }
 }
 

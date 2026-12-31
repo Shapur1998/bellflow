@@ -1,4 +1,4 @@
-import { MUSCLE_LABELS_DE, type MuscleId } from '@bellflow/core';
+import { MUSCLE_LABELS_DE, type HeatmapLevel, type MuscleId } from '@bellflow/core';
 import { back as backView, front as frontView, type BodyMap } from 'muscle-map';
 import { useId, useMemo, useState } from 'react';
 
@@ -114,7 +114,9 @@ export interface AnatomicalMuscleMapProps {
   primaryMuscles?: string[];
   /** Secondary highlighted muscles (muted warm tint) */
   secondaryMuscles?: string[];
-  /** Interactive catalog filter selection */
+  /** Optional 7-day weekly muscle load heatmap (0=Frisch, 1=Leicht, 2=Aktiv, 3=Stark) */
+  heatmapLevels?: Partial<Record<MuscleId, HeatmapLevel>>;
+  /** Interactive catalog or heatmap filter selection */
   selectedMuscle?: MuscleId | null;
   /** Callback when a muscle is clicked in interactive mode */
   onSelectMuscle?: (muscle: MuscleId | null) => void;
@@ -128,9 +130,17 @@ export interface AnatomicalMuscleMapProps {
   showCredit?: boolean;
 }
 
+const HEATMAP_LEVEL_LABELS_DE: Record<HeatmapLevel, string> = {
+  0: 'Frisch',
+  1: 'Leicht belastet',
+  2: 'Aktiv trainiert',
+  3: 'Stark belastet',
+};
+
 export function AnatomicalMuscleMap({
   primaryMuscles = [],
   secondaryMuscles = [],
+  heatmapLevels,
   selectedMuscle = null,
   onSelectMuscle,
   muscleCounts,
@@ -142,6 +152,7 @@ export function AnatomicalMuscleMap({
   const uid = rawUid.replace(/[^a-zA-Z0-9_-]/g, '');
   const [hoveredMuscle, setHoveredMuscle] = useState<MuscleId | null>(null);
   const interactive = typeof onSelectMuscle === 'function';
+  const isHeatmapMode = Boolean(heatmapLevels);
 
   const primaryRegionSet = useMemo(() => {
     const set = new Set<string>();
@@ -215,12 +226,34 @@ export function AnatomicalMuscleMap({
         const isPrimary = primaryRegionSet.has(region.id);
         const isSecondary = secondaryRegionSet.has(region.id);
         const isHovered = interactive && hoveredRegionSet.has(region.id);
+        const heatLevel: HeatmapLevel = heatmapLevels?.[mappedMuscle] ?? 0;
 
         let fill = 'var(--muscle-inactive-fill)';
         let stroke = 'var(--muscle-inactive-stroke)';
         let strokeWidth = 1.05;
 
-        if (isPrimary) {
+        if (isHeatmapMode) {
+          if (heatLevel === 3) {
+            fill = 'var(--heatmap-level-3)';
+            stroke = 'rgba(255,255,255,0.5)';
+            strokeWidth = 1.25;
+          } else if (heatLevel === 2) {
+            fill = 'var(--heatmap-level-2)';
+            stroke = 'rgba(255,255,255,0.32)';
+            strokeWidth = 1.15;
+          } else if (heatLevel === 1) {
+            fill = 'var(--heatmap-level-1)';
+            stroke = 'var(--muscle-body-stroke)';
+            strokeWidth = 1.05;
+          }
+          if (selectedMuscle === mappedMuscle) {
+            stroke = 'var(--text-primary)';
+            strokeWidth = 1.8;
+          } else if (isHovered) {
+            stroke = gradFrom;
+            strokeWidth = 1.5;
+          }
+        } else if (isPrimary) {
           fill = `url(#${viewGradId})`;
           stroke = 'rgba(255,255,255,0.45)';
           strokeWidth = 1.25;
@@ -235,6 +268,9 @@ export function AnatomicalMuscleMap({
         }
 
         const muscleLabel = MUSCLE_LABELS_DE[mappedMuscle] ?? mappedMuscle;
+        const ariaTitle = isHeatmapMode
+          ? `${muscleLabel} (${HEATMAP_LEVEL_LABELS_DE[heatLevel]})`
+          : muscleLabel;
 
         return (
           <path
@@ -247,7 +283,7 @@ export function AnatomicalMuscleMap({
             className={`bf-muscle-path ${interactive ? 'cursor-pointer' : ''}`}
             role={interactive ? 'button' : undefined}
             tabIndex={interactive && sideKey === 'L' ? 0 : undefined}
-            aria-label={interactive ? `${muscleLabel} filtern` : muscleLabel}
+            aria-label={interactive ? `${ariaTitle} auswählen` : ariaTitle}
             aria-pressed={interactive ? selectedMuscle === mappedMuscle : undefined}
             onMouseEnter={interactive ? () => setHoveredMuscle(mappedMuscle) : undefined}
             onMouseLeave={interactive ? () => setHoveredMuscle(null) : undefined}
@@ -265,7 +301,7 @@ export function AnatomicalMuscleMap({
                 : undefined
             }
           >
-            <title>{muscleLabel}</title>
+            <title>{ariaTitle}</title>
           </path>
         );
       });
@@ -315,15 +351,23 @@ export function AnatomicalMuscleMap({
               }}
             >
               <span>{MUSCLE_LABELS_DE[activeInspectionMuscle] ?? activeInspectionMuscle}</span>
-              {muscleCounts?.[activeInspectionMuscle] !== undefined && (
-                <span className="font-mono-num opacity-85">
-                  · {muscleCounts[activeInspectionMuscle]} Übungen
+              {isHeatmapMode ? (
+                <span className="opacity-85">
+                  · {HEATMAP_LEVEL_LABELS_DE[heatmapLevels?.[activeInspectionMuscle] ?? 0]}
                 </span>
+              ) : (
+                muscleCounts?.[activeInspectionMuscle] !== undefined && (
+                  <span className="font-mono-num opacity-85">
+                    · {muscleCounts[activeInspectionMuscle]} Übungen
+                  </span>
+                )
               )}
             </span>
           ) : (
             <span className="text-xs text-[var(--text-muted)]">
-              Muskelgruppe direkt antippen zum Filtern
+              {isHeatmapMode
+                ? 'Muskelgruppe antippen für 7-Tage-Status'
+                : 'Muskelgruppe direkt antippen zum Filtern'}
             </span>
           )}
 
@@ -347,22 +391,56 @@ export function AnatomicalMuscleMap({
         {renderFigure(backView, 'Rückseite', 'back')}
       </div>
 
-      {!interactive && (primaryMuscles.length > 0 || secondaryMuscles.length > 0) && (
+      {isHeatmapMode ? (
         <div className="flex flex-wrap items-center justify-center gap-3 mt-3 text-[11px] text-[var(--text-secondary)]">
           <span className="inline-flex items-center gap-1.5">
             <span
-              className="h-2.5 w-2.5 rounded-full"
-              style={{ background: `linear-gradient(135deg, ${gradFrom}, ${gradTo})` }}
+              className="h-2.5 w-2.5 rounded-full border border-[var(--hairline-strong)]"
+              style={{ background: 'var(--muscle-inactive-fill)' }}
             />
-            Primärmuskeln
+            Frisch
           </span>
-          {secondaryMuscles.length > 0 && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ background: secondaryFill }} />
-              Sekundär
-            </span>
-          )}
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ background: 'var(--heatmap-level-1)' }}
+            />
+            Leicht
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ background: 'var(--heatmap-level-2)' }}
+            />
+            Aktiv
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ background: 'var(--heatmap-level-3)' }}
+            />
+            Stark
+          </span>
         </div>
+      ) : (
+        !interactive &&
+        (primaryMuscles.length > 0 || secondaryMuscles.length > 0) && (
+          <div className="flex flex-wrap items-center justify-center gap-3 mt-3 text-[11px] text-[var(--text-secondary)]">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ background: `linear-gradient(135deg, ${gradFrom}, ${gradTo})` }}
+              />
+              Primärmuskeln
+            </span>
+            {secondaryMuscles.length > 0 && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: secondaryFill }} />
+                Sekundär
+              </span>
+            )}
+          </div>
+        )
       )}
 
       {showCredit && (

@@ -7,6 +7,7 @@ import {
   type WorkoutLogDto,
 } from '@bellflow/core';
 import {
+  Activity,
   BookOpen,
   Calendar,
   Clock,
@@ -29,7 +30,7 @@ import {
   getWorkoutFocusTags,
   isCalmWorkout,
   isKracherWorkout,
-  workoutDurationLabel,
+  workoutDurationMinutes,
   workoutToTimelineBlocks,
 } from './workoutUtils';
 
@@ -40,11 +41,13 @@ export interface WohnzimmerHubProps {
   exerciseCount: number;
   audience: ActiveAudience;
   partnerStyle: PartnerStyle;
+  includeWarmup: boolean;
   onAudienceChange: (next: ActiveAudience) => void;
   onPartnerStyleChange: (next: PartnerStyle) => void;
+  onIncludeWarmupChange: (next: boolean) => void;
   onStartWorkout: (title: string, blocks: TimelineBlockInput[], workoutId?: string) => void;
   onDeleteLog: (logId: string) => Promise<void>;
-  onNavigateTab: (tab: 'catalog' | 'workouts') => void;
+  onNavigateTab: (tab: 'catalog' | 'workouts' | 'history') => void;
 }
 
 type FreeTimerMode = 'interval' | 'emom' | 'hold';
@@ -102,8 +105,10 @@ export function WohnzimmerHub({
   exerciseCount,
   audience,
   partnerStyle,
+  includeWarmup,
   onAudienceChange,
   onPartnerStyleChange,
+  onIncludeWarmupChange,
   onStartWorkout,
   onDeleteLog,
   onNavigateTab,
@@ -320,14 +325,31 @@ export function WohnzimmerHub({
               1-Klick-Workouts
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigateTab('workouts')}
-            className="text-xs font-semibold text-[var(--phase-work-from)] hover:underline inline-flex items-center gap-1 cursor-pointer"
-          >
-            <ListChecks size={14} />
-            Alle Details ansehen
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={includeWarmup}
+              onClick={() => onIncludeWarmupChange(!includeWarmup)}
+              className="h-9 px-3 rounded-xl text-xs font-semibold border bf-tactile inline-flex items-center gap-1.5 cursor-pointer"
+              style={{
+                background: includeWarmup ? 'var(--phase-stretch-soft)' : 'var(--surface-subtle)',
+                borderColor: includeWarmup ? 'var(--phase-stretch-from)' : 'var(--hairline)',
+                color: includeWarmup ? 'var(--phase-stretch-from)' : 'var(--text-secondary)',
+              }}
+            >
+              <Flame size={13} />
+              <span>+3 Min Warm-up: {includeWarmup ? 'An' : 'Aus'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('workouts')}
+              className="text-xs font-semibold text-[var(--phase-work-from)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              <ListChecks size={14} />
+              Alle Details
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-1.5 px-0.5">
@@ -451,7 +473,7 @@ export function WohnzimmerHub({
                     </div>
                     <span className="font-mono-num text-xs text-[var(--text-secondary)] inline-flex items-center gap-1 shrink-0">
                       <Clock size={13} />
-                      {workoutDurationLabel(wk)}
+                      {workoutDurationMinutes(wk) + (includeWarmup && !calm ? 3 : 0)} Min
                     </span>
                   </div>
 
@@ -696,18 +718,28 @@ export function WohnzimmerHub({
             </div>
           </div>
 
-          <div
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-mono-num text-xs font-semibold"
-            style={{
-              background: 'var(--phase-stretch-soft)',
-              color: 'var(--phase-stretch-from)',
-            }}
-          >
-            <span>
-              Diese Woche: {weekCount} {weekCount === 1 ? 'Training' : 'Trainings'}
-            </span>
-            <span className="opacity-60">·</span>
-            <span>{weekMinutes} Min</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-mono-num text-xs font-semibold"
+              style={{
+                background: 'var(--phase-stretch-soft)',
+                color: 'var(--phase-stretch-from)',
+              }}
+            >
+              <span>
+                Diese Woche: {weekCount} {weekCount === 1 ? 'Training' : 'Trainings'}
+              </span>
+              <span className="opacity-60">·</span>
+              <span>{weekMinutes} Min</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('history')}
+              className="text-xs font-semibold text-[var(--phase-work-from)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Activity size={14} />
+              Heatmap &amp; Kalender
+            </button>
           </div>
         </div>
 

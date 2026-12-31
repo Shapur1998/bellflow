@@ -9,7 +9,10 @@ import {
   formatClockMs,
   formatWeightLabel,
   generateMatchedCooldown,
+  generateMatchedWarmup,
   getTimerSnapshotAt,
+  hasWarmupBlock,
+  isCalmSessionBlocks,
   jumpToSegmentState,
   pauseTimerState,
   resetTimerState,
@@ -37,6 +40,7 @@ import {
   Dumbbell,
   ExternalLink,
   Eye,
+  Flame,
   MessageSquare,
   Minus,
   Pause,
@@ -70,6 +74,8 @@ export interface WorkoutPlayerProps {
   audience: ActiveAudience;
   partnerStyle: PartnerStyle;
   onPartnerStyleChange?: (next: PartnerStyle) => void;
+  includeWarmup?: boolean;
+  onIncludeWarmupChange?: (next: boolean) => void;
   profiles: ProfileDto[];
   weights: ExerciseWeightDto[];
   audioMode: AudioMode;
@@ -166,6 +172,8 @@ export function WorkoutPlayer({
   audience,
   partnerStyle,
   onPartnerStyleChange,
+  includeWarmup = false,
+  onIncludeWarmupChange,
   profiles,
   weights,
   audioMode,
@@ -198,14 +206,31 @@ export function WorkoutPlayer({
     [isYgigActive, activeProfiles],
   );
 
+  const matchedWarmup = useMemo(() => {
+    if (
+      blocks.length === 0 ||
+      isCalmSessionBlocks(blocks) ||
+      hasWarmupBlock(blocks) ||
+      !blocks.some((b) => b.exercises.length > 0)
+    ) {
+      return null;
+    }
+    return generateMatchedWarmup(blocks, allExercises);
+  }, [blocks, allExercises]);
+
+  const effectiveBlocks = useMemo(
+    () => (includeWarmup && matchedWarmup ? [matchedWarmup.block, ...blocks] : blocks),
+    [includeWarmup, matchedWarmup, blocks],
+  );
+
   const timeline = useMemo(
     () =>
-      createWorkoutTimeline(blocks, {
+      createWorkoutTimeline(effectiveBlocks, {
         prepSec: 5,
         blockTransitionSec: 12,
         partnerYgig: ygigPartners ? { enabled: true, partners: ygigPartners } : undefined,
       }),
-    [blocks, ygigPartners],
+    [effectiveBlocks, ygigPartners],
   );
 
   const [clockState, setClockState] = useState<TimerClockState>(() => createTimerState());
@@ -539,7 +564,7 @@ export function WorkoutPlayer({
     const muscleSet = new Set<string>();
     let totalRounds = 0;
 
-    for (const blk of blocks) {
+    for (const blk of effectiveBlocks) {
       totalRounds += Math.max(0, Math.round(blk.rounds));
       for (const ex of blk.exercises) {
         exerciseIdSet.add(ex.id);
@@ -554,7 +579,7 @@ export function WorkoutPlayer({
       primaryMuscles: Array.from(muscleSet).slice(0, 20),
       totalRounds: Math.min(200, totalRounds),
     };
-  }, [blocks]);
+  }, [effectiveBlocks]);
 
   const buildParticipantsPayload = useCallback(
     (
@@ -626,7 +651,7 @@ export function WorkoutPlayer({
       summary: {
         exerciseIds: sessionSummary.exerciseIds,
         primaryMuscles: sessionSummary.primaryMuscles,
-        blockCount: Math.min(30, blocks.length),
+        blockCount: Math.min(30, effectiveBlocks.length),
         totalRounds: sessionSummary.totalRounds,
         partnerStyle: audience.mode === 'partner' ? partnerStyle : undefined,
       },
@@ -653,7 +678,7 @@ export function WorkoutPlayer({
     title,
     audience.mode,
     sessionSummary,
-    blocks.length,
+    effectiveBlocks.length,
     partnerStyle,
     buildParticipantsPayload,
     onSaveLog,
@@ -799,6 +824,11 @@ export function WorkoutPlayer({
     activeProfiles.length >= 2 &&
     effectiveStatus === 'idle' &&
     Boolean(onPartnerStyleChange);
+
+  const showWarmupToggle =
+    effectiveStatus === 'idle' &&
+    Boolean(matchedWarmup) &&
+    Boolean(onIncludeWarmupChange);
 
   const activePartnerIdx = currentSeg?.activePartnerIndex ?? null;
   const hasActivePartnerTurn = isYgigActive && activePartnerIdx !== null;
@@ -1215,9 +1245,13 @@ export function WorkoutPlayer({
             <ArrowLeft size={17} className="shrink-0" />
             <span
               className={`truncate ${
-                showYgigToggle
-                  ? 'max-w-[100px] sm:max-w-[240px]'
-                  : 'max-w-[140px] sm:max-w-[280px]'
+                showYgigToggle && showWarmupToggle
+                  ? 'max-w-[74px] sm:max-w-[210px]'
+                  : showYgigToggle
+                    ? 'max-w-[100px] sm:max-w-[240px]'
+                    : showWarmupToggle
+                      ? 'max-w-[115px] sm:max-w-[260px]'
+                      : 'max-w-[140px] sm:max-w-[280px]'
               }`}
             >
               {title}
@@ -1225,6 +1259,27 @@ export function WorkoutPlayer({
           </button>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Optional 3-Min Muscle-Matched Warm-up Toggle before starting */}
+            {showWarmupToggle && onIncludeWarmupChange && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={includeWarmup}
+                onClick={() => onIncludeWarmupChange(!includeWarmup)}
+                title="3-Minuten-Mobilisation vor diesem Workout ein- oder ausschalten"
+                className="h-11 px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold border bf-tactile flex items-center gap-1.5 cursor-pointer"
+                style={{
+                  background: includeWarmup ? 'var(--phase-stretch-soft)' : 'var(--surface-subtle)',
+                  borderColor: includeWarmup ? 'var(--phase-stretch-from)' : 'var(--hairline)',
+                  color: includeWarmup ? 'var(--phase-stretch-from)' : 'var(--text-secondary)',
+                }}
+              >
+                <Flame size={14} />
+                <span className="hidden sm:inline">Warm-up</span>
+                <span className="sm:hidden">+3m</span>
+              </button>
+            )}
+
             {/* Partner Style Quick Toggle (Idle) or Subtle YGIG Badge (Running/Paused) */}
             {showYgigToggle && onPartnerStyleChange ? (
               <div
@@ -1424,8 +1479,11 @@ export function WorkoutPlayer({
                   }}
                 />
               </div>
-              <div className="player-tablet-controls justify-center pt-1">
+              <div className="player-tablet-controls flex-col items-center gap-2 pt-1">
                 {renderTransportControls(false)}
+                <p className="hidden lg:block text-[11px] text-[var(--text-muted)] tracking-wide">
+                  Leertaste: Start/Pause · ← / →: Phase wechseln · Übung antippen: Technik
+                </p>
               </div>
             </div>
           </section>

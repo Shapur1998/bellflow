@@ -29,7 +29,7 @@ import {
   getWorkoutFocusTags,
   isCalmWorkout,
   isKracherWorkout,
-  workoutDurationLabel,
+  workoutDurationMinutes,
   workoutToTimelineBlocks,
 } from './workoutUtils';
 
@@ -38,6 +38,8 @@ export interface WorkoutsViewProps {
   profiles: ProfileDto[];
   weights: ExerciseWeightDto[];
   audience: ActiveAudience;
+  includeWarmup: boolean;
+  onIncludeWarmupChange: (next: boolean) => void;
   onStartWorkout: (title: string, blocks: TimelineBlockInput[], workoutId?: string) => void;
   onInspectExercise: (exercise: ExerciseDto) => void;
   onOpenCreateWorkout: () => void;
@@ -62,6 +64,8 @@ export function WorkoutsView({
   profiles,
   weights,
   audience,
+  includeWarmup,
+  onIncludeWarmupChange,
   onStartWorkout,
   onInspectExercise,
   onOpenCreateWorkout,
@@ -170,17 +174,34 @@ export function WorkoutsView({
             </h2>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenCreateWorkout}
-            className="h-11 px-4 rounded-xl text-white text-sm font-semibold bf-tactile inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
-            style={{
-              background: 'linear-gradient(135deg, var(--phase-work-from), var(--phase-work-to))',
-            }}
-          >
-            <Plus size={16} />
-            Neues Workout
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={includeWarmup}
+              onClick={() => onIncludeWarmupChange(!includeWarmup)}
+              className="h-11 px-3.5 rounded-xl text-xs sm:text-sm font-semibold border bf-tactile inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              style={{
+                background: includeWarmup ? 'var(--phase-stretch-soft)' : 'var(--surface-subtle)',
+                borderColor: includeWarmup ? 'var(--phase-stretch-from)' : 'var(--hairline)',
+                color: includeWarmup ? 'var(--phase-stretch-from)' : 'var(--text-secondary)',
+              }}
+            >
+              <Flame size={14} />
+              <span>+3 Min Warm-up: {includeWarmup ? 'An' : 'Aus'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenCreateWorkout}
+              className="h-11 px-4 rounded-xl text-white text-sm font-semibold bf-tactile inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+              style={{
+                background: 'linear-gradient(135deg, var(--phase-work-from), var(--phase-work-to))',
+              }}
+            >
+              <Plus size={16} />
+              Neues Workout
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-1.5">
@@ -353,7 +374,7 @@ export function WorkoutsView({
 
                       <span className="font-mono-num text-xs text-[var(--text-secondary)] inline-flex items-center gap-1">
                         <Clock size={13} />
-                        {workoutDurationLabel(wk)}
+                        {workoutDurationMinutes(wk) + (includeWarmup && !calm ? 3 : 0)} Min
                       </span>
                       <span className="font-mono-num text-xs text-[var(--text-muted)] inline-flex items-center gap-1">
                         <Layers size={13} />
