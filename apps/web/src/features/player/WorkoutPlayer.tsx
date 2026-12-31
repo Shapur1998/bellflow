@@ -1203,7 +1203,7 @@ export function WorkoutPlayer({
 
       <div className="relative z-10 player-grid">
         {/* Top bar */}
-        <header className="player-header flex items-center justify-between gap-2">
+        <header className="player-header flex items-center justify-between gap-2 min-w-0 w-full">
           <button
             type="button"
             onClick={() => {
@@ -1343,19 +1343,19 @@ export function WorkoutPlayer({
           {/* Left Column: Hero Ring + Countdown + Tablet Controls */}
           <section className="player-left-col bf-hero rounded-[1.75rem] p-4 sm:p-6 relative overflow-hidden">
             {/* Phase Header Pill + Block & Round Progress */}
-            <div className="w-full flex items-center justify-between gap-2 mb-1">
+            <div className="w-full flex items-center justify-between gap-2 mb-1 min-w-0">
               <span
-                className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wider uppercase"
+                className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wider uppercase shrink-0"
                 style={{
                   background: visuals.soft,
                   color: visuals.from,
                 }}
               >
-                <span className="h-2 w-2 rounded-full" style={{ background: visuals.from }} />
+                <span className="h-2 w-2 rounded-full shrink-0" style={{ background: visuals.from }} />
                 {currentSeg?.label ?? 'Bereit'}
               </span>
 
-              <span className="font-mono-num text-xs sm:text-sm text-[var(--text-secondary)]">
+              <span className="font-mono-num text-xs sm:text-sm text-[var(--text-secondary)] truncate min-w-0">
                 {currentSeg && currentSeg.totalBlocks > 1
                   ? `Block ${currentSeg.blockIndex + 1}/${currentSeg.totalBlocks} · `
                   : ''}
@@ -1438,12 +1438,12 @@ export function WorkoutPlayer({
                 type="button"
                 onClick={() => openExercisePeek(displayExercise.id)}
                 aria-label={`${displayExercise.nameDe} — Technik und Bewegung kurz ansehen`}
-                className="player-exercise-card bf-card bf-tactile rounded-[1.5rem] p-4 sm:p-5 lg:p-6 w-full text-left cursor-pointer group"
+                className="player-exercise-card bf-card bf-tactile rounded-[1.5rem] p-4 sm:p-5 lg:p-6 w-full max-w-full min-w-0 text-left cursor-pointer group overflow-hidden"
               >
-                <div className="flex items-center justify-between gap-2 mb-1 min-w-0">
+                <div className="flex items-center justify-between gap-2 mb-1 min-w-0 w-full">
                   {currentSeg?.activePartnerName ? (
                     <span
-                      className="inline-flex items-center gap-1.5 px-3 py-0.5 sm:py-1 rounded-full text-xs sm:text-sm lg:text-base font-bold tracking-wide truncate max-w-full"
+                      className="inline-flex items-center gap-1.5 px-3 py-0.5 sm:py-1 rounded-full text-xs sm:text-sm lg:text-base font-bold tracking-wide truncate min-w-0 max-w-full"
                       style={
                         currentSeg.kind === 'work' || currentSeg.kind === 'stretch'
                           ? {
@@ -1474,32 +1474,22 @@ export function WorkoutPlayer({
                       </span>
                     </span>
                   ) : (
-                    <p className="micro-label truncate">
+                    <p className="micro-label truncate min-w-0 flex-1">
                       {isRestLike ? 'Gleich geht’s weiter mit' : currentSeg?.blockTitle ?? 'Übung'}
                     </p>
                   )}
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {currentSeg?.targetReps && (
-                      <span
-                        className="font-mono-num text-xs font-semibold px-2.5 py-0.5 rounded-full"
-                        style={{ background: visuals.soft, color: visuals.from }}
-                      >
-                        {currentSeg.targetReps}
-                      </span>
-                    )}
-                    <span
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border transition-colors"
-                      style={{
-                        background: 'var(--surface-subtle)',
-                        borderColor: 'var(--hairline)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      <Eye size={12} />
-                      <span>Technik</span>
-                    </span>
-                  </div>
+                  <span
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border shrink-0 transition-colors"
+                    style={{
+                      background: 'var(--surface-subtle)',
+                      borderColor: 'var(--hairline)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <Eye size={12} />
+                    <span>Technik</span>
+                  </span>
                 </div>
 
                 <h2 className="player-exercise-title font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-wide leading-tight truncate">
@@ -1509,13 +1499,25 @@ export function WorkoutPlayer({
                   {displayExercise.shortCue}
                 </p>
 
-                {/* Muscle tags (readable from 3–4 m, hidden only on ultra-tight phone landscape) */}
-                {displayExercise.primaryMuscles.length > 0 && (
-                  <div className="player-muscle-tags flex flex-wrap gap-1.5 mt-3">
+                {/* Target reps / block focus cue + Muscle tags */}
+                {(currentSeg?.targetReps || displayExercise.primaryMuscles.length > 0) && (
+                  <div
+                    className={`${
+                      currentSeg?.targetReps ? '' : 'player-muscle-tags '
+                    }flex flex-wrap items-center gap-1.5 mt-2.5`}
+                  >
+                    {currentSeg?.targetReps && (
+                      <span
+                        className="font-mono-num text-xs font-semibold px-2.5 py-0.5 rounded-full max-w-full truncate"
+                        style={{ background: visuals.soft, color: visuals.from }}
+                      >
+                        {currentSeg.targetReps}
+                      </span>
+                    )}
                     {displayExercise.primaryMuscles.map((m) => (
                       <span
                         key={m}
-                        className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--surface-subtle)] text-[var(--text-secondary)] border border-[var(--hairline)]"
+                        className="player-muscle-tags px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--surface-subtle)] text-[var(--text-secondary)] border border-[var(--hairline)]"
                       >
                         {MUSCLE_LABELS_DE[m] ?? m}
                       </span>
@@ -1622,7 +1624,7 @@ export function WorkoutPlayer({
                 type="button"
                 onClick={() => openExercisePeek(currentSeg.nextExercise!.id)}
                 aria-label={`Als Nächstes: ${currentSeg.nextExercise.nameDe} — Technik kurz ansehen`}
-                className="player-next-card bf-card bf-tactile rounded-2xl px-4 py-2.5 sm:py-3 w-full text-left flex items-center justify-between gap-3 cursor-pointer"
+                className="player-next-card bf-card bf-tactile rounded-2xl px-4 py-2.5 sm:py-3 w-full max-w-full min-w-0 text-left flex items-center justify-between gap-3 cursor-pointer overflow-hidden"
               >
                 <div className="min-w-0">
                   <span className="micro-label block">Als Nächstes</span>
