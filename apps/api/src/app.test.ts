@@ -142,7 +142,7 @@ describe('BellFlow API Security & Auth', () => {
     const data = boot.json();
     expect(data.profiles).toHaveLength(2);
     expect(data.workouts).toHaveLength(PRESET_WORKOUTS.length);
-    expect(data.exercises).toHaveLength(28);
+    expect(data.exercises).toHaveLength(38);
 
     // Every canonical muscle group must be represented in the starter catalog
     const coveredMuscles = new Set<string>();
@@ -523,7 +523,7 @@ describe('BellFlow Exercises, Personal Weights & Non-Destructive Seed Migration'
       expect(swingWeight?.defaultWeightKg).toBe(24);
       expect(swingWeight?.isDoubleKb).toBe(true);
 
-      // Verify custom exercise still exists alongside all 28 starter exercises
+      // Verify custom exercise still exists alongside all 38 starter exercises
       const allEx = await handle.db.select().from(exercises);
       expect(allEx).toHaveLength(STARTER_EXERCISES.length + 1);
 
