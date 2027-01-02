@@ -142,7 +142,14 @@ describe('BellFlow API Security & Auth', () => {
     const data = boot.json();
     expect(data.profiles).toHaveLength(2);
     expect(data.workouts).toHaveLength(PRESET_WORKOUTS.length);
-    expect(data.exercises).toHaveLength(38);
+    expect(data.exercises).toHaveLength(47);
+    const ardaWorkout = data.workouts.find((w: { id: string }) => w.id === 'wk-arda-mobility-25');
+    expect(ardaWorkout).toBeDefined();
+    const ardaExerciseCount = ardaWorkout.blocks.reduce(
+      (sum: number, blk: { exercises: unknown[] }) => sum + blk.exercises.length,
+      0,
+    );
+    expect(ardaExerciseCount).toBe(15);
 
     // Every canonical muscle group must be represented in the starter catalog
     const coveredMuscles = new Set<string>();

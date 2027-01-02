@@ -52,7 +52,7 @@ export default defineConfig({
             options: {
               cacheName: 'bellflow-exercise-frames',
               expiration: {
-                maxEntries: 200,
+                maxEntries: 320,
                 maxAgeSeconds: 60 * 60 * 24 * 30,
               },
               cacheableResponse: {

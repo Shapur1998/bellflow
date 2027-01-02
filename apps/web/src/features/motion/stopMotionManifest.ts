@@ -1207,6 +1207,69 @@ export const STOP_MOTION_MANIFEST: Record<string, StopMotionExerciseSpec> = {
       },
     ]),
   },
+  // ======================== ARDA MOBILITY ERWEITERUNG (+2 V3) ========================
+  'ex-ankle-circles': {
+    exerciseId: 'ex-ankle-circles',
+    slug: 'fussgelenk-kreisen',
+    accentTone: 'stretch',
+    frames: buildFrames('fussgelenk-kreisen', [
+      {
+        labelDe: 'Zehen anziehen',
+        breath: 'in',
+        cueDe: 'Entspannt liegen, beide Füße kräftig zum Schienbein flexen',
+        durationMs: 1100,
+      },
+      {
+        labelDe: 'Kreisen rechts',
+        breath: 'out',
+        cueDe: '15 große Kreise aus dem Fußgelenk im Uhrzeigersinn',
+        durationMs: 1200,
+      },
+      {
+        labelDe: 'Kreisen links',
+        breath: 'in',
+        cueDe: '15 große Kreise sauber gegen den Uhrzeigersinn',
+        durationMs: 1200,
+      },
+      {
+        labelDe: 'Lang strecken',
+        breath: 'out',
+        cueDe: '15× im Wechsel Zehen maximal lang nach vorn ausstrecken',
+        durationMs: 1150,
+      },
+    ]),
+  },
+  'ex-seated-pike-fold': {
+    exerciseId: 'ex-seated-pike-fold',
+    slug: 'sitzende-vorbeuge-beinbeuger',
+    accentTone: 'stretch',
+    frames: buildFrames('sitzende-vorbeuge-beinbeuger', [
+      {
+        labelDe: 'Aufrechter Sitz',
+        breath: 'in',
+        cueDe: 'Beine geschlossen durchstrecken, Zehen aktiv anziehen',
+        durationMs: 1150,
+      },
+      {
+        labelDe: 'Langer Vorbeuge-Start',
+        breath: 'in',
+        cueDe: 'Aus der Hüfte mit langem Rücken nach vorn greifen',
+        durationMs: 1200,
+      },
+      {
+        labelDe: 'Tiefe Vorbeuge',
+        breath: 'out',
+        cueDe: 'Knie gestreckt lassen, ruhig in die Beinrückseite atmen',
+        durationMs: 1450,
+      },
+      {
+        labelDe: 'Sanft lösen',
+        breath: 'in',
+        cueDe: 'Kontrolliert aufrichten und kurz weich nachspüren',
+        durationMs: 1150,
+      },
+    ]),
+  },
 };
 
 export const STOP_MOTION_EXERCISE_IDS = Object.keys(STOP_MOTION_MANIFEST);

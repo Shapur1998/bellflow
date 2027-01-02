@@ -106,11 +106,28 @@ export function LivePlayerMotionStage({
     return () => window.clearTimeout(timerId);
   }, [activePhase, frames, isTimerRunning, isRestOrPrep, isPausedOverlayOpen]);
 
-  // Fallback animated studio card for Free Timer or custom exercises without Stop-Motion frames
+  // Fallback animated studio card for Free Timer or exercises without Stop-Motion frames yet
   if (!stopSpec || frames.length === 0) {
+    const canInspect = typeof onInspect === 'function';
     return (
       <div
-        className="player-motion-stage bf-phase-glow-card rounded-[1.5rem] p-4 sm:p-5 flex flex-col items-center justify-center text-center gap-3 relative overflow-hidden"
+        role={canInspect ? 'button' : undefined}
+        tabIndex={canInspect ? 0 : undefined}
+        onClick={onInspect}
+        onKeyDown={
+          canInspect
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onInspect();
+                }
+              }
+            : undefined
+        }
+        aria-label={canInspect ? `${exerciseName} — Anleitung & Schritte ansehen` : exerciseName}
+        className={`player-motion-stage bf-phase-glow-card rounded-[1.5rem] p-4 sm:p-5 flex flex-col items-center justify-center text-center gap-3 relative overflow-hidden ${
+          canInspect ? 'cursor-pointer bf-tactile' : ''
+        }`}
         style={
           {
             '--glow-from': phaseFrom,
@@ -129,12 +146,25 @@ export function LivePlayerMotionStage({
         >
           <Sparkles size={26} />
         </div>
-        <div className="space-y-1 max-w-sm">
+        <div className="space-y-1.5 max-w-md">
           <div className="font-display text-2xl font-bold tracking-wide">{exerciseName}</div>
           {fallbackCue && (
             <p className="text-sm text-[var(--text-secondary)] leading-snug">{fallbackCue}</p>
           )}
         </div>
+        {canInspect && (
+          <span
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border"
+            style={{
+              background: phaseSoft,
+              borderColor: phaseFrom,
+              color: phaseFrom,
+            }}
+          >
+            <Eye size={13} />
+            Anleitung & Schritte ansehen
+          </span>
+        )}
       </div>
     );
   }
